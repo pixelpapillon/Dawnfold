@@ -631,17 +631,17 @@ dialog { scroll-padding-block: 12px; }
   padding: 14px 16px 18px;
 }
 #reading-model-settings p { margin: 7px 0 0; overflow-wrap: anywhere; }
-#reading-model-dialog { max-height: none; overflow: hidden; }
-#reading-model-form {
+#reading-model-dialog, #edition-review { max-height: none; overflow: hidden; }
+.model-dialog-form {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   max-height: min(600px, calc(100vh - 24px));
   max-height: min(600px, calc(100dvh - 24px));
   padding: 0;
 }
-#reading-model-form > .dialog-header,
-#reading-model-form > .dialog-footer { margin: 0; padding: 10px 16px; }
-#reading-model-form > .dialog-footer {
+.model-dialog-form > .dialog-header,
+.model-dialog-form > .dialog-footer { margin: 0; padding: 10px 16px; }
+.model-dialog-form > .dialog-footer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -756,3 +756,27 @@ dialog { scroll-padding-block: 12px; }
   .story-index { font-variant-numeric: tabular-nums; }
   .settings-scroll fieldset + fieldset { border-top: 1px solid var(--line); padding-top: 9px; }
 }
+
+#review-edition {
+  display: block;
+  margin: 0 0 8px auto;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: .9em;
+  min-height: 32px;
+  padding: 0 2px;
+}
+#review-edition:hover { text-decoration: underline; }
+#review-edition[hidden] { display: none; }
+#edition-review .model-fields { padding-top: 12px; overflow-wrap: anywhere; }
+#review-status:not(:empty) { margin-top: 10px; color: var(--ink); }
+#review-stories { padding: 0; margin: 0; list-style: none; }
+#review-stories li { border-top: 1px dashed var(--line); margin-top: 12px; padding-top: 12px; }
+#review-stories h3 { font-size: 1em; line-height: 1.35; margin: 0 0 6px; }
+#review-stories p { color: var(--ink); }
+#review-stories details { margin-top: 6px; color: var(--muted); font-size: .92em; }
+#review-stories summary { cursor: pointer; color: var(--accent); }
+#review-stories blockquote { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--line); }
+#review-stories a { color: var(--accent); }

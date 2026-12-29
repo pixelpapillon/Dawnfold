@@ -44,6 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         receipt.view.wantsLayer = true
+        // Give WebKit its final viewport before loading the collapsed reader.
+        if let screen = targetScreen {
+            panel.setFrame(panelFrame(on: screen), display: false)
+        }
         panel.contentView = receipt.view
         receipt.collapse = { [weak self] in self?.hide() }
         receipt.failure = { [weak self] reason in self?.showError(reason) }

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -13,7 +14,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import activity, backup, connectors, library, model_settings, reading
+from . import activity, backup, connectors, editorial, library, model_settings, reading
 from .core import DAY, Invalid
 from .news import (
     ARCHIVED_SOURCES,
@@ -28,6 +29,7 @@ from .news import (
     configured_feeds,
     group_stories,
     import_text,
+    rank_topics,
     select_issue,
 )
 from .retry import MAX_RETRY_AFTER, retry_delay
@@ -270,6 +272,7 @@ class Newsroom:
         self.activity_lock = threading.Lock()
         self.model_slot = threading.BoundedSemaphore(1)
         self.model_key = None
+        self.pending_review = None
         self.refresh_changed = threading.Event()
         self.refresh_after_restore = False
         with self.lock:
@@ -513,6 +516,7 @@ class Newsroom:
                 self._rollback_restore(safety, previous_indexed)
                 raise
             self.model_key = None
+            self.pending_review = None
             self.refresh_after_restore = True
             self.refresh_changed.set()
             return result
@@ -549,7 +553,7 @@ class Newsroom:
             profile = model_settings.saved_preferences(self.read())
             return {**profile, "credential": self._model_credential(profile["provider"])[1]}
 
-    def _run_model(self, profile, key, messages, *, max_tokens):
+    def _run_model(self, profile, key, messages, *, max_tokens, json_output=False):
         from .model_gateway import complete
 
         if profile["provider"] == "off":
@@ -559,7 +563,7 @@ class Newsroom:
         if not self.model_slot.acquire(blocking=False):
             raise Invalid("A model request is already running. Try again when it finishes.")
         try:
-            return complete(profile, key, messages, max_tokens=max_tokens)
+            return complete(profile, key, messages, max_tokens=max_tokens, json_output=json_output)
         finally:
             self.model_slot.release()
 
@@ -584,6 +588,7 @@ class Newsroom:
                     self.model_key = (provider, key)
                 elif provider != current["provider"] or payload.get("forgetKey") is True:
                     self.model_key = None
+                self.pending_review = None
                 return self.model_configuration()
             if key is None:
                 key, _ = self._model_credential(provider)
@@ -614,6 +619,63 @@ class Newsroom:
             messages = model_settings.briefing_messages(story, profile["language"])
         brief = self._run_model(profile, key, messages, max_tokens=400)
         return {"brief": brief, "provider": profile["provider"], "model": profile["model"]}
+
+    def _review_context(self, state):
+        snapshot = self._snapshot(state=state)
+        day = snapshot["day"]
+        edition = self._edition(state, day)
+        if not edition or not snapshot["issue"]:
+            raise Invalid("Open a published edition before requesting a review.")
+        return snapshot["readingModel"], edition, snapshot["issue"]
+
+    def review_edition(self, payload):
+        """Review a frozen issue outside the database lock. Keep only a proposed order."""
+        with self.lock:
+            state = self.read()
+            context = self._review_context(state)
+            profile, edition, visible = context
+            ids = [story["id"] for story in visible]
+            if (payload.get("profile") != profile or payload.get("day") != edition["day"]
+                    or payload.get("ids") != ids):
+                raise Invalid("The edition or model changed. Reopen the review.")
+            if profile["provider"] in model_settings.KEY_ENV and payload.get("allowCloud") is not True:
+                raise Invalid("Confirm sending the articles and related excerpts first.")
+            key, _ = self._model_credential(profile["provider"])
+            messages, sources = editorial.prepare(
+                visible, state["daily_editions"], edition["day"], profile["language"],
+            )
+            self.pending_review = None
+        raw = self._run_model(profile, key, messages, max_tokens=2400, json_output=True)
+        reviews = editorial.validate(raw, sources)
+        if not reviews:
+            raise Invalid("No supported briefs were returned. Your edition is unchanged.")
+        order = editorial.proposed_order(visible, reviews) if visible == edition["stories"] else ids
+        review_id = None
+        with self.lock:
+            if self._review_context(self.read()) != context:
+                raise Invalid("The edition or model changed during review. Try again.")
+            if order != ids:
+                review_id = secrets.token_urlsafe(24)
+                self.pending_review = (review_id, context, order)
+        return {"reviews": reviews, "order": order, "reviewId": review_id}
+
+    def apply_review(self, payload):
+        with self.lock:
+            pending = self.pending_review
+            if not pending or payload != {"reviewId": pending[0]}:
+                raise Invalid("This proposal has expired. Review the current edition again.")
+            self.pending_review = None
+            state = self.read()
+            if self._review_context(state) != pending[1]:
+                raise Invalid("The edition or model changed. Review the current edition again.")
+            _, edition, stories = pending[1]
+            by_id = {story["id"]: story for story in stories}
+            revised = {**edition, "stories": [by_id[key] for key in pending[2]]}
+            revised["revision"] = edition.get("revision", 1) + 1
+            revised["orderedBy"] = "confirmed-review"
+            editions = {**state["daily_editions"], edition["day"]: revised}
+            self.write(daily_editions=editions)
+            return self._snapshot(state={**state, "daily_editions": editions})
 
     def adopt_cached_edition(self):
         """Publish today's cache once when upgrading from a pre-snapshot reader."""
@@ -655,6 +717,8 @@ class Newsroom:
         editions[day] = reading.edition_record(
             stories[:ISSUE_SIZE], day, now if published_at is None else published_at,
         )
+        previous = Newsroom._edition(state, day)
+        editions[day]["revision"] = previous.get("revision", 1) + 1 if previous else 1
         return editions
 
     @staticmethod
@@ -1148,11 +1212,26 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 if self.path == "/api/refresh":
                     return room.refresh(payload.get("force") is True)
                 if self.path == "/api/interest":
+                    if payload.get("source") == "dsh":
+                        from .dsh import user_events
+
+                        events = list(user_events(payload.get("text")))
+                        observed = activity.observe(events, int(time.time()))["days"]
+                        result = {"suggestions": rank_topics(message for message, _ in events)}
+                        if observed:
+                            result["days"] = len(observed)
+                            result["directions"] = sorted({direction for row in observed.values()
+                                                           for direction in row["directions"]})
+                        return result
                     return {"suggestions": import_text(payload)}
                 if self.path == "/api/action":
                     return room.action(payload)
                 if self.path == "/api/model":
                     return room.change_model(payload)
+                if self.path == "/api/edition-review":
+                    return room.review_edition(payload)
+                if self.path == "/api/edition-order":
+                    return room.apply_review(payload)
                 if self.path == "/api/story-brief":
                     return room.story_brief(payload)
                 if self.path == "/api/note":
@@ -1178,7 +1257,7 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 "/api/preview", "/api/refresh", "/api/interest", "/api/action",
                 "/api/preferences", "/api/note", "/api/search", "/api/connections",
                 "/api/feedback", "/api/backups", "/api/restore",
-                "/api/model", "/api/story-brief",
+                "/api/model", "/api/story-brief", "/api/edition-review", "/api/edition-order",
             ):
                 self.reply({"error": "Page not found."}, status=404)
             else:

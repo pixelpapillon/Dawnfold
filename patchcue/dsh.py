@@ -4,7 +4,6 @@ import json
 
 from .core import Invalid
 
-
 FORMAT_VERSION = 4
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -51,7 +50,7 @@ def _human_text(event):
     return "\n".join(text).strip()
 
 
-def user_messages(text):
+def user_events(text):
     """Yield only appended human messages from the v4 log in a DSH export."""
     if not isinstance(text, str):
         raise Invalid(INVALID_LOG)
@@ -90,5 +89,10 @@ def user_messages(text):
             raise Invalid(INVALID_LOG)
         previous = seq
         if kind == "user/message" and (message := _human_text(event)):
-            messages.append(message)
+            messages.append((message, event["time"] // 1000))
     yield from messages
+
+
+def user_messages(text):
+    for message, _ in user_events(text):
+        yield message

@@ -49,10 +49,14 @@ The feed cache and new or revised layout are written in one transaction.
 
 ## Optional model layer
 
-The [reading model](model-integration.md) handles connection tests and
-on-demand briefs. It has a provider adapter, session-scoped credentials and
-strictly bounded article input. It is outside the source collector, selector
-and snapshots.
+The [reading model](model-integration.md) handles connection tests, article
+briefs and an optional review of the published edition. The service resolves
+the visible stories locally and uses `event_links.py` to find a related report
+from the previous 14 days. `editorial.py` prepares a single request and checks
+the returned scores and excerpts. Only public headlines and summary fragments
+go to the provider. A reader can confirm one proposed swap of adjacent
+ordinary articles. The service checks the active profile and snapshot again
+before writing a revision. Generated text and scores stay in the review.
 
 ## Presentation
 

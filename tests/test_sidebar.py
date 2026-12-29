@@ -219,6 +219,13 @@ class LocalService(unittest.TestCase):
                     ]))
                     self.assertEqual(call("/api/interest", {"text": log, "source": "dsh"}),
                                      {"suggestions": ["society"]})
+                    active = json.loads(log.splitlines()[1])
+                    active["time"] = int(time.time() * 1000)
+                    active["data"]["content"][0]["text"] = "检索与测试"
+                    recent = log.splitlines()[0] + "\n" + json.dumps(active)
+                    preview = call("/api/interest", {"text": recent, "source": "dsh"})
+                    self.assertEqual(preview["days"], 1)
+                    self.assertEqual(preview["directions"], ["Search and retrieval", "Testing and delivery"])
                     self.assertEqual(call("/api/issue")["prefs"]["topics"], ["culture"])
                     call("/api/refresh", {})
                     self.assertEqual(calls, [["bbc"]])

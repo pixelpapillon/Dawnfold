@@ -1,4 +1,4 @@
-function wireReadingModel({api, describeError, getProfile, setProfile}) {
+function wireReadingModel({api, describeError, getProfile, setProfile, getEdition, setEdition, storyLink}) {
   const el = (id) => document.getElementById(id);
   const settings = el("reading-model-dialog");
   const brief = el("story-brief-dialog");
@@ -12,8 +12,8 @@ function wireReadingModel({api, describeError, getProfile, setProfile}) {
   const generate = el("generate-story-brief");
   const modelStatus = el("reading-model-status");
   const briefStatus = el("story-brief-status");
-  const labels = {off: "Off", ollama: "Ollama", openai: "OpenAI", anthropic: "Anthropic"};
-  const keyNames = {openai: "DAWNFOLD_OPENAI_API_KEY", anthropic: "DAWNFOLD_ANTHROPIC_API_KEY"};
+  const labels = {off: "Off", ollama: "Ollama", openai: "OpenAI", deepseek: "DeepSeek", anthropic: "Anthropic"};
+  const keyNames = {openai: "DAWNFOLD_OPENAI_API_KEY", deepseek: "DAWNFOLD_DEEPSEEK_API_KEY", anthropic: "DAWNFOLD_ANTHROPIC_API_KEY"};
   let original = null, credential = "none", settingsTicket = 0, pendingModelOperation = "";
   let storyDraft = null, briefTicket = 0, briefBusy = false;
 
@@ -39,6 +39,7 @@ function wireReadingModel({api, describeError, getProfile, setProfile}) {
     test.disabled = !original || !enabled || Boolean(pendingModelOperation) || forget.checked;
     save.disabled = !original || Boolean(pendingModelOperation);
     el("close-reading-model").disabled = pendingModelOperation === "save";
+    model.placeholder = name === "deepseek" ? "deepseek-flash or deepseek-v4-pro" : "";
     el("reading-provider-note").textContent = name === "off"
       ? "Your daily edition and reading feedback work with the model off."
       : cloud
@@ -187,7 +188,8 @@ function wireReadingModel({api, describeError, getProfile, setProfile}) {
   provider.addEventListener("change", () => {
     key.value = "";
     forget.checked = false;
-    model.value = provider.value === original?.provider ? original.model : "";
+    model.value = provider.value === original?.provider ? original.model
+      : provider.value === "deepseek" ? "deepseek-flash" : "";
     status(modelStatus, "");
     refreshSettingsForm();
   });
@@ -210,5 +212,114 @@ function wireReadingModel({api, describeError, getProfile, setProfile}) {
     generate.hidden = false;
     el("story-brief-text").textContent = "";
   });
-  return {showSettingSummary, showStoryAction};
+  const review = el("edition-review");
+  const run = el("generate-review");
+  const apply = el("apply-review");
+  const list = el("review-stories");
+  const reviewStatus = el("review-status");
+  let draft, proposal, reviewTicket = 0;
+
+  function showReviewAction(available) {
+    const edition = getEdition();
+    el("review-edition").hidden = !available || !edition.readingModel ||
+      edition.readingModel.provider === "off" ||
+      !edition.editions?.some(item => item.day === edition.day) ||
+      !edition.issue.some(story => story.summary?.trim().length >= 8);
+  }
+
+  function openReview() {
+    const {day, issue, readingModel: profile} = getEdition();
+    draft = {day, issue, profile, allowCloud: Object.hasOwn(keyNames, profile.provider)};
+    proposal = null;
+    const name = labels[profile.provider];
+    el("review-scope").textContent = draft.allowCloud
+      ? `Send today's headlines and publisher summaries, plus excerpts from related past stories, to ${name}.`
+      : "Review today's stories and related past reports with Ollama on this device.";
+    status(reviewStatus, "Get a brief, a public importance score and supporting excerpts for each story.");
+    list.replaceChildren();
+    run.textContent = draft.allowCloud ? `Send to ${name}` : "Review edition";
+    run.hidden = run.disabled = apply.disabled = false;
+    apply.hidden = true;
+    review.showModal();
+  }
+
+  function renderReview(result) {
+    const byId = new Map(result.reviews.map(row => [row.id, row]));
+    const moved = draft.issue.findIndex((story, i) => story.id !== result.order[i]);
+    for (const [index, story] of draft.issue.entries()) {
+      const row = byId.get(story.id);
+      const item = document.createElement("li");
+      const heading = document.createElement("h3");
+      heading.textContent = `${index + 1}. ${story.title}`;
+      const text = document.createElement("p");
+      text.textContent = row?.brief || story.summary || "No publisher summary available.";
+      item.append(heading, text);
+      if (row) {
+        const evidence = document.createElement("details");
+        const label = document.createElement("summary");
+        label.textContent = `Public importance ${row.score}/10 · Sources`;
+        evidence.append(label);
+        for (const source of [{...story, quote: row.quote}, row.background]) {
+          if (!source) continue;
+          const quote = document.createElement("blockquote");
+          quote.textContent = source.quote;
+          const link = storyLink(source);
+          if (source.day) link.textContent = `${source.day} · ${source.title}`;
+          evidence.append(link, quote);
+        }
+        item.append(evidence);
+      } else {
+        heading.textContent += " · Publisher summary";
+      }
+      list.append(item);
+    }
+    proposal = result.reviewId;
+    apply.hidden = !proposal;
+    run.hidden = true;
+    el("review-scope").textContent = `${labels[draft.profile.provider]} · ${draft.profile.model} · ${byId.size} of ${draft.issue.length} reviewed`;
+    status(reviewStatus, proposal ? `Move story ${moved + 2} ahead of story ${moved + 1}?` : "");
+    review.querySelector(".model-fields").scrollTop = 0;
+  }
+
+  run.addEventListener("click", async () => {
+    const ticket = ++reviewTicket;
+    const {day, profile, issue, allowCloud} = draft;
+    run.disabled = true;
+    status(reviewStatus, "Reviewing today's stories…");
+    try {
+      const result = await api("edition-review", {
+        day, profile, allowCloud, ids: issue.map(story => story.id),
+      }, 60000);
+      if (review.open && reviewTicket === ticket) renderReview(result);
+    } catch (error) {
+      if (review.open && reviewTicket === ticket) status(reviewStatus, describeError(error));
+    } finally {
+      if (reviewTicket === ticket) run.disabled = false;
+    }
+  });
+  apply.addEventListener("click", async () => {
+    apply.disabled = el("close-review").disabled = true;
+    try {
+      const next = await api("edition-order", {reviewId: proposal});
+      review.close();
+      setEdition(next);
+    } catch (error) {
+      status(reviewStatus, describeError(error));
+      apply.hidden = true;
+    } finally {
+      apply.disabled = el("close-review").disabled = false;
+    }
+  });
+  el("review-edition").addEventListener("click", openReview);
+  el("close-review").addEventListener("click", () => review.close());
+  review.addEventListener("cancel", event => {
+    if (apply.disabled) event.preventDefault();
+  });
+  review.addEventListener("close", () => {
+    if (review.open) return;
+    reviewTicket++;
+    draft = proposal = null;
+    list.replaceChildren();
+  });
+  return {showSettingSummary, showStoryAction, showReviewAction};
 }

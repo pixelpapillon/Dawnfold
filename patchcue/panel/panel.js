@@ -234,7 +234,7 @@ function sourceName(key) {
 
 function makeStory(item, index) {
   const node = $("story-template").content.firstElementChild.cloneNode(true);
-  const topic = state.topics[item.topic];
+  const topic = state.topics[item.topic] || state.topics[item.topics?.[0]] || "News";
   const saved = state.saved.some((story) => story.id === item.id);
   node.dataset.id = item.id;
   node.classList.toggle("has-read", state.opened?.includes(item.id));
@@ -369,6 +369,7 @@ function render() {
   $("saved-count").textContent = state.saved.length ? " " + state.saved.length : "";
 
   const stories = isSearch ? searchResults : isSaved ? state.saved : state.issue;
+  readingModel.showReviewAction(view === "today" && !busy && !changing);
   const readCount = stories.filter((story) => state.opened?.includes(story.id)).length;
   const count = String(stories.length).padStart(2, "0");
   $("issue-count").textContent = isSearch ? count + " results shown"
@@ -1316,9 +1317,12 @@ $("interpret").addEventListener("click", async () => {
     if (file?.size > 1000000) throw new Error("Choose a file under 1 MB or paste a few messages.");
     const text = file ? await file.text() : $("chat-text").value.trim();
     if (!text) throw new Error("Choose a file or paste your messages.");
-    const { suggestions } = await api("interest", { text, source: $("chat-source").value });
+    const { suggestions, days, directions } = await api("interest", { text, source: $("chat-source").value });
     note.textContent = suggestions.length ? "Select the topics you want to follow, then save your settings."
       : "No topics found. You can select topics above.";
+    if (days && directions?.length) {
+      note.textContent += ` Recent activity · ${days} ${days === 1 ? "day" : "days"} · ${directions.join(" · ")}`;
+    }
     for (const topic of suggestions) {
       const choice = document.createElement("button");
       choice.type = "button";
@@ -1362,6 +1366,8 @@ async function checkDay() {
 }
 const desktopHost = isDesktop ? window.chrome?.webview : null;
 if (desktopHost) {
+  // Establish a focus target before the collapsed Mac panel becomes key.
+  if (document.documentElement.hasAttribute("data-macos")) $("main").focus({ preventScroll: true });
   const collapse = () => desktopHost.postMessage("collapse");
   $("desktop-collapse").hidden = false;
   $("desktop-collapse").addEventListener("click", collapse);
@@ -1377,8 +1383,10 @@ if (desktopHost) {
 document.addEventListener("visibilitychange", checkDay);
 setInterval(checkDay, 60000);
 const readingModel = wireReadingModel({
-  api, describeError,
+  api, describeError, storyLink,
+  getEdition: () => state,
+  setEdition: (next) => { state = next; render(); },
   getProfile: () => state?.readingModel,
-  setProfile: (profile) => { state.readingModel = profile; },
+  setProfile: (profile) => { state.readingModel = profile; render(); },
 });
 load();

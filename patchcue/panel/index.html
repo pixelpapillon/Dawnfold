@@ -38,6 +38,7 @@
           <div><dt>Date</dt><dd><time id="issue-date">—</time></dd></div>
           <div><dt>Time</dt><dd><time id="issue-time">—</time></dd></div>
         </dl>
+        <button type="button" id="review-edition" hidden>Review edition…</button>
         <div class="column-head">
           <span>No.</span><span>Story</span><span id="issue-count" role="status"></span>
         </div>
@@ -265,6 +266,24 @@
     </div>
   </dialog>
 
+  <dialog id="edition-review" aria-labelledby="review-title">
+    <div class="model-dialog-form">
+      <header class="dialog-header">
+        <h2 id="review-title">Edition review</h2>
+        <button type="button" id="close-review" aria-label="Close edition review">×</button>
+      </header>
+      <div class="model-fields">
+        <p id="review-scope"></p>
+        <p id="review-status" role="status" aria-live="polite"></p>
+        <ol id="review-stories"></ol>
+      </div>
+      <footer class="dialog-footer">
+        <button type="button" class="solid" id="generate-review">Review</button>
+        <button type="button" class="solid" id="apply-review" hidden>Apply suggested order</button>
+      </footer>
+    </div>
+  </dialog>
+
   <dialog id="reading-model-dialog" aria-labelledby="reading-model-title">
     <form id="reading-model-form" class="model-dialog-form">
       <header class="dialog-header">
@@ -277,6 +296,7 @@
             <select id="reading-provider">
               <option value="off">Off</option>
               <option value="ollama">Ollama on this device</option>
+              <option value="deepseek">DeepSeek API</option>
               <option value="openai">OpenAI API</option>
               <option value="anthropic">Anthropic API</option>
             </select>

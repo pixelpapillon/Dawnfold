@@ -68,7 +68,7 @@ TOPIC_PATTERNS = {
         r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])"
         if term.isascii() else re.escape(term)
         for term in terms.split(",")
-    ), re.I)
+    ), re.IGNORECASE)
     for key, (_, terms) in TOPICS.items()
 }
 
@@ -100,6 +100,10 @@ def suggest_topics(text, source):
             raise Invalid("Couldn't read this conversation format. Check the source or paste your own messages.") from exc
     else:
         raise Invalid("Choose a conversation format.")
+    return rank_topics(parts)
+
+
+def rank_topics(parts):
     score = {}
     for line in set(parts):
         line = clean_prompt(line)
@@ -164,7 +168,7 @@ def github_release_url(key, url):
 
 
 def parse_feed(key, xml):
-    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", xml, re.I):
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", xml, re.IGNORECASE):
         raise Invalid("Feed contains an unsupported entity declaration.")
     _, _, default_topic, kind = _PUBLIC_FEEDS[key]
     root = ET.fromstring(xml)

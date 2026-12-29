@@ -1,4 +1,4 @@
-"""Model preferences, credential scope and the single-story reading task."""
+"""Model preferences, credential scope and the reading tasks."""
 
 import json
 import re
@@ -6,13 +6,15 @@ import re
 from .core import Invalid
 
 DEFAULT = {"provider": "off", "model": "", "language": "en"}
-PROVIDERS = ("off", "ollama", "openai", "anthropic")
+PROVIDERS = ("off", "ollama", "openai", "deepseek", "anthropic")
 KEY_ENV = {
     "openai": "DAWNFOLD_OPENAI_API_KEY",
+    "deepseek": "DAWNFOLD_DEEPSEEK_API_KEY",
     "anthropic": "DAWNFOLD_ANTHROPIC_API_KEY",
 }
 LANGUAGES = {"en": "English", "zh": "Simplified Chinese"}
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", re.ASCII)
+DEEPSEEK_MODELS = {"deepseek-flash", "deepseek-v4-pro"}
 
 
 def preferences(value):
@@ -26,6 +28,8 @@ def preferences(value):
     if not isinstance(model, str) or not MODEL_ID.fullmatch(model.strip()):
         raise Invalid("Enter the exact model ID shown by your provider.")
     model = model.strip()
+    if provider == "deepseek" and model not in DEEPSEEK_MODELS:
+        raise Invalid("Enter a supported DeepSeek model ID.")
     if provider == "ollama" and ("cloud" in model.lower() or "://" in model):
         raise Invalid("Choose a downloaded Ollama model, with cloud features disabled in Ollama.")
     return {"provider": provider, "model": model, "language": language}

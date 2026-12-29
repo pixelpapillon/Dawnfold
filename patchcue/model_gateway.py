@@ -8,10 +8,12 @@ import urllib.request
 from http.client import HTTPException
 
 from .core import Invalid
+from .model_settings import DEEPSEEK_MODELS
 from .sources import NoRedirect
 
 _OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+_DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 _LOCAL_TIMEOUT = 45
 _CLOUD_TIMEOUT = 24
@@ -51,6 +53,7 @@ def _post(url, payload, headers, *, local=False):
         message = {
             400: "The provider rejected the request. Check that this model supports text chat.",
             401: "The provider rejected the API key.",
+            402: "The provider account has insufficient credit.",
             403: "The API key cannot use this provider or model.",
             404: "The provider could not find this model. Check the model ID.",
             429: "The provider reported a rate limit or usage limit.",
@@ -68,19 +71,19 @@ def _post(url, payload, headers, *, local=False):
         raise Invalid("The model service returned an unreadable response.") from None
 
 
-def _text(value):
+def _text(value, limit):
     if not isinstance(value, str):
         raise Invalid("The model returned no text.")
     value = "".join(char for char in value if char.isspace() or
                     not unicodedata.category(char).startswith("C")).strip()
     if not value:
         raise Invalid("The model returned no text.")
-    if len(value) > _MAX_OUTPUT:
+    if len(value) > limit:
         raise Invalid("The model response exceeded the text limit.")
     return value
 
 
-def _result(provider, result):
+def _result(provider, result, limit=_MAX_OUTPUT):
     try:
         if provider == "ollama":
             if result.get("done_reason") == "length":
@@ -88,35 +91,40 @@ def _result(provider, result):
             message = result["message"]
             if "refusal" in message:
                 raise Invalid("The model refused this request.")
-            return _text(message["content"])
-        if provider == "openai":
+            return _text(message["content"], limit)
+        if provider in {"openai", "deepseek"}:
             choice = result["choices"][0]
-            if choice.get("finish_reason") == "length":
+            finish_reason = choice.get("finish_reason")
+            if finish_reason == "length":
                 raise Invalid("The model reached its output limit. Try another model.")
+            if finish_reason not in (None, "stop"):
+                raise Invalid("The model returned an invalid completion.")
             message = choice["message"]
             if message.get("refusal"):
                 raise Invalid("The model refused this request.")
-            return _text(message["content"])
+            return _text(message["content"], limit)
         if result.get("stop_reason") == "max_tokens":
             raise Invalid("The model reached its output limit. Try another model.")
         if result.get("stop_reason") == "refusal":
             raise Invalid("The model refused this request.")
         return _text("\n".join(block["text"] for block in result["content"]
-                               if block.get("type") == "text"))
+                               if block.get("type") == "text"), limit)
     except Invalid:
         raise
     except (KeyError, IndexError, TypeError, AttributeError):
         raise Invalid("The model returned no text.") from None
 
 
-def complete(config, secret, messages, *, max_tokens=400) -> str:
+def complete(config, secret, messages, *, max_tokens=400, json_output=False) -> str:
     """Complete a conversation without retries, failover, or streaming."""
     provider = config["provider"]
     model = config["model"]
-    if provider not in {"ollama", "openai", "anthropic"}:
+    if provider not in {"ollama", "openai", "deepseek", "anthropic"}:
         raise Invalid("Choose a supported model provider.")
     if not isinstance(model, str) or not model:
         raise Invalid("Enter a valid model ID.")
+    if provider == "deepseek" and model not in DEEPSEEK_MODELS:
+        raise Invalid("Choose a supported DeepSeek model.")
     ollama_tag = model.rsplit(":", 1)[-1].lower()
     if provider == "ollama" and (ollama_tag == "cloud" or ollama_tag.endswith("-cloud")):
         raise Invalid("Choose a downloaded Ollama model.")
@@ -128,13 +136,21 @@ def complete(config, secret, messages, *, max_tokens=400) -> str:
         url = _OLLAMA_URL
         payload = {"model": model, "messages": messages, "stream": False,
                    "options": {"num_predict": max_tokens}}
-    elif provider == "openai":
+        if json_output:
+            payload["format"] = "json"
+    elif provider in {"openai", "deepseek"}:
         if not isinstance(secret, str) or not secret:
-            raise Invalid("Enter an OpenAI API key.")
-        url = _OPENAI_URL
+            raise Invalid(f"Enter a {provider.capitalize()} API key.")
+        url = _OPENAI_URL if provider == "openai" else _DEEPSEEK_URL
         headers["Authorization"] = f"Bearer {secret}"
         payload = {"model": model, "messages": messages, "max_completion_tokens": max_tokens,
                    "stream": False, "store": False}
+        if provider == "deepseek":
+            payload.pop("store")
+            payload["max_tokens"] = payload.pop("max_completion_tokens")
+            payload["thinking"] = {"type": "disabled"}
+        if json_output:
+            payload["response_format"] = {"type": "json_object"}
     else:
         if not isinstance(secret, str) or not secret:
             raise Invalid("Enter an Anthropic API key.")
@@ -146,5 +162,10 @@ def complete(config, secret, messages, *, max_tokens=400) -> str:
         system = "\n".join(message["content"] for message in messages if message["role"] == "system")
         if system:
             payload["system"] = system
+        if json_output:
+            payload["system"] = (system + "\n" if system else "") + (
+                "Return a single valid JSON object and no surrounding prose."
+            )
 
-    return _result(provider, _post(url, payload, headers, local=provider == "ollama"))
+    result = _post(url, payload, headers, local=provider == "ollama")
+    return _result(provider, result, 8192 if json_output else _MAX_OUTPUT)

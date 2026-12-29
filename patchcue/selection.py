@@ -100,7 +100,7 @@ def select_issue(stories, prefs, hidden, now, *, context=None, less=(), previous
         pattern = re.escape(term)
         if term.isascii():
             pattern = r"(?<![a-zA-Z0-9])" + pattern + r"(?![a-zA-Z0-9])"
-        keywords.append((term, re.compile(pattern, re.I)))
+        keywords.append((term, re.compile(pattern, re.IGNORECASE)))
     candidates = group_stories(sorted(
         (dict(story, followup=followups[story["id"]])
          if story["id"] in followups else story
@@ -229,7 +229,9 @@ def select_issue(stories, prefs, hidden, now, *, context=None, less=(), previous
         primary, alternate = (outside, adjacent) if slot == 1 else (adjacent, outside)
         take(primary or alternate, 1)
     exploration = chosen[regular_count:]
-    if not following and focus:
+    # Fill vacancies from general coverage while preserving the explicit discovery budget.
+    can_fill = world_slots and prefs["explore"] and len(candidates) >= ISSUE_SIZE
+    if focus and (not following or can_fill) and len(chosen) < ISSUE_SIZE:
         editorial = [
             dict((key, value) for key, value in story.items()
                  if key not in {"discovery", "via"})

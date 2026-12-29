@@ -255,6 +255,7 @@ class ExplorationMetricsTests(unittest.TestCase):
             with self.subTest(profile=name):
                 self.assertEqual(set(cell), set(replay.EXPLORATION_SECTIONS))
                 self.assertEqual(cell["follow_retention"], ZERO_SECTION)
+                self.assertEqual(cell["general_coverage"], ZERO_SECTION)
                 self.assertEqual(cell["near_discovery"], ZERO_SECTION)
                 self.assertEqual(cell["outside_yield"], ZERO_SECTION)
                 self.assertEqual(cell["alternate_coverage"], ZERO_ALTERNATE)
@@ -302,11 +303,12 @@ class ExplorationMetricsTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     cell["follow_retention"]["articles"] + metrics["exploration"]
-                    + metrics["keyword_matches"] + cell["world_coverage"]["articles"],
+                    + metrics["keyword_matches"] + cell["world_coverage"]["articles"]
+                    + cell["general_coverage"]["articles"],
                     metrics["articles"],
                 )
                 total = metrics["articles"]
-                for section in ("follow_retention", "world_coverage", "near_discovery", "outside_yield"):
+                for section in ("follow_retention", "world_coverage", "general_coverage", "near_discovery", "outside_yield"):
                     expected_share = (
                         round(cell[section]["articles"] / total, 4) if total else 0.0
                     )

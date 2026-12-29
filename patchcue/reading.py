@@ -10,7 +10,7 @@ from copy import deepcopy
 from urllib.parse import urlsplit
 
 from .core import DAY
-
+from .event_links import conflicting_anchors
 
 NINETY_DAYS = 90 * DAY
 MAX_FEEDBACK = 600
@@ -158,7 +158,9 @@ def _title_similarity(left, right):
 
 
 def _same_title(left, right):
-    normalize = lambda value: re.sub(r"\W+", "", unicodedata.normalize("NFKC", value or "").lower())
+    def normalize(value):
+        return re.sub(r"\W+", "", unicodedata.normalize("NFKC", value or "").lower())
+
     return normalize(left) == normalize(right)
 
 
@@ -215,7 +217,8 @@ def followups(candidates, tracked, now):
             shared_topics = set(candidate["topics"]) & set(seed["topics"])
             if not shared_topics:
                 continue
-            if _same_title(candidate["title"], seed["title"]):
+            if (_same_title(candidate["title"], seed["title"])
+                    or conflicting_anchors(candidate["title"], seed["title"])):
                 continue
             title_shared = _words(candidate["title"]) & _words(seed["title"])
             shared = _words(candidate["title"] + " " + candidate["summary"]) & _words(

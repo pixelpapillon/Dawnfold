@@ -2,8 +2,7 @@ import json
 import unittest
 
 from patchcue.core import Invalid
-from patchcue.dsh import MAX_LOG_BYTES, user_messages
-
+from patchcue.dsh import MAX_LOG_BYTES, user_events, user_messages
 
 HEADER = {"type": "session", "version": 4, "id": "local-session", "createdAt": 1000}
 
@@ -47,6 +46,12 @@ class DeepSeekHarnessImport(unittest.TestCase):
             list(user_messages("\ufeff" + raw.replace("\n", "\r\n"))),
             ["轨道交通\nmetro", "Different message"],
         )
+
+    def test_human_event_times_are_unix_milliseconds(self):
+        human = user(1, {"kind": "user"}, text("测试与验收"))
+        human["time"] = 1798506000123
+        plugin = user(2, {"kind": "plugin"}, text("新闻"))
+        self.assertEqual(list(user_events(log(human, plugin))), [("测试与验收", 1798506000)])
 
     def test_requires_export_header_and_known_version(self):
         with self.assertRaises(Invalid):

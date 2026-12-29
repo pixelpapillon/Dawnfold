@@ -6,12 +6,13 @@ import sqlite3
 import time
 from collections import Counter
 from contextlib import closing
-from datetime import UTC, datetime, time as clock, timedelta
+from datetime import UTC, datetime, timedelta
+from datetime import time as clock
 from pathlib import Path
 
 from . import library
 from .core import DAY, Invalid
-from .news import WORLD_SLOTS, FEEDS, ISSUE_SIZE, group_stories, publisher, select_issue
+from .news import FEEDS, ISSUE_SIZE, WORLD_SLOTS, group_stories, publisher, select_issue
 from .sidebar import DEFAULTS, NEWS_DB_ID
 
 PROFILES = {
@@ -64,7 +65,7 @@ SELECTABLE_SUPPLY_DEFINITION = {
 }
 EXPLORATION_SCHEMA = 1
 EXPLORATION_SECTIONS = (
-    "follow_retention", "world_coverage", "near_discovery", "outside_yield",
+    "follow_retention", "world_coverage", "general_coverage", "near_discovery", "outside_yield",
     "alternate_coverage", "repeated_exposure",
 )
 EXPLORATION_DEFINITIONS = {
@@ -81,6 +82,9 @@ EXPLORATION_DEFINITIONS = {
     "world_coverage": (
         "Stories reserved for world coverage, including world supply used to fill a sparse issue. "
         "A world story selected for an explicit interest counts toward that interest instead."
+    ),
+    "general_coverage": (
+        "General-news articles filling otherwise vacant positions, excluding world coverage."
     ),
     "near_discovery": (
         "Shown articles with reason == 'explore' and discovery == 'adjacent': a topic in "
@@ -297,7 +301,7 @@ def _new_exploration():
     return {
         "articles": 0,
         "follow": 0, "world": 0, "world_days": 0,
-        "follow_days": 0,
+        "follow_days": 0, "general": 0, "general_days": 0,
         "near": 0,
         "near_days": 0,
         "outside": 0,
@@ -314,13 +318,15 @@ def _new_exploration():
 
 def _record_exploration(details, issue, seen):
     details["articles"] += len(issue)
-    follow = world = near = outside = alternate = repeated = 0
+    follow = world = general = near = outside = alternate = repeated = 0
     for item in issue:
         reason = item.get("reason")
         if reason == "follow":
             follow += 1
         elif reason == "world" or (reason == "edition" and item.get("topic") == "world"):
             world += 1
+        elif reason == "edition":
+            general += 1
         elif reason == "explore":
             if item.get("discovery") == "adjacent":
                 near += 1
@@ -338,6 +344,8 @@ def _record_exploration(details, issue, seen):
     details["follow"] += follow
     details["world"] += world
     details["world_days"] += world > 0
+    details["general"] += general
+    details["general_days"] += general > 0
     details["near"] += near
     details["outside"] += outside
     details["alternate"] += alternate
@@ -361,6 +369,11 @@ def _exploration_view(details):
             "articles": details["world"],
             "share_of_articles": _share(details["world"], articles),
             "days_with_any": details["world_days"],
+        },
+        "general_coverage": {
+            "articles": details["general"],
+            "share_of_articles": _share(details["general"], articles),
+            "days_with_any": details["general_days"],
         },
         "near_discovery": {
             "articles": details["near"],
