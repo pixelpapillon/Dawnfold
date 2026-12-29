@@ -9,7 +9,7 @@
   --mono: "Courier Prime", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --reading: "Instrument Sans", "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
-  font-family: var(--reading);
+  font-family: var(--mono);
   background: #e9e6df;
   color: var(--ink);
   scrollbar-width: thin;
@@ -34,7 +34,7 @@ button, a { text-underline-offset: 4px; }
 }
 .toolbar button[aria-current] { color: var(--ink); font-weight: 750; text-decoration: underline; }
 .toolbar button:hover { background: #220f0010; }
-.toolbar #desktop-collapse { padding-inline: 7px; font: 25px/1 var(--reading); color: var(--ink); }
+.toolbar #desktop-collapse { padding-inline: 7px; font: 25px/1 var(--mono); color: var(--ink); }
 .refresh-icon { font-size: 15px; vertical-align: -1px; }
 #saved-count { font: 11px var(--mono); }
 
@@ -124,7 +124,7 @@ main:focus-visible { outline-offset: -3px; }
 .slip dd { margin: 0; text-align: right; }
 .column-head {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(30px, max-content) minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 10px;
   padding-bottom: 7px;
@@ -135,9 +135,10 @@ main:focus-visible { outline-offset: -3px; }
   text-transform: uppercase;
   letter-spacing: .035em;
 }
+.column-head > :first-child { white-space: nowrap; }
 #issue-count { text-align: right; font-size: 11px; }
 .story { padding: 14px 0 11px; border-bottom: 1px dashed var(--line); }
-.story article { grid-template-columns: 22px minmax(0, 1fr); gap: 10px; }
+.story article { grid-template-columns: minmax(30px, max-content) minmax(0, 1fr); gap: 10px; }
 .story-index { color: var(--muted); font: 600 11px/1.5 var(--mono); }
 .metadata { gap: 1px 8px; color: var(--muted); font: 400 12px/1.5 var(--mono); }
 .metadata time { white-space: nowrap; }
@@ -201,8 +202,9 @@ dialog { background: var(--paper); color: var(--ink); border: 1px solid #807a68;
 dialog::backdrop { background: #302c2580; }
 .dialog-header { border-bottom: 1px dashed var(--line); padding-bottom: 9px; margin-bottom: 13px; }
 .dialog-header h2 { font: 750 21px/1.25 var(--mono); }
-.dialog-header button { background: none; border: 0; font: 26px/1.15 var(--reading); width: 35px; }
+.dialog-header button { background: none; border: 0; font: 26px/1.15 var(--mono); width: 35px; }
 legend, .settings-section > summary { font-weight: 750; }
+#appearance-settings { margin-block: 0 15px; }
 .exploration { margin-bottom: 13px; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
 .exploration input { accent-color: var(--accent); }
 .scale { color: var(--muted); font: 11px var(--mono); }
@@ -285,4 +287,442 @@ dialog { scroll-padding-block: 12px; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: unfold .22s ease-out; }
   @keyframes unfold { from { opacity: 0; transform: translateY(5px); } }
+}
+
+/* Desktop hosts share the compact receipt and its three text sizes. */
+[data-desktop] {
+  --compact-brand: clamp(18px, 5.6vw, 22px);
+  --compact-edition: 12px;
+  --compact-title: 14px;
+  --compact-body: 13px;
+  --compact-dialog: 19px;
+}
+[data-desktop][data-font-size="small"] {
+  --compact-brand: clamp(17px, 5vw, 20px);
+  --compact-edition: 11px;
+  --compact-title: 13px;
+  --compact-body: 12px;
+  --compact-dialog: 17px;
+}
+[data-desktop][data-font-size="large"] {
+  --compact-brand: clamp(20px, 6.8vw, 26px);
+  --compact-edition: 13px;
+  --compact-title: 16px;
+  --compact-body: 14px;
+  --compact-dialog: 21px;
+}
+[data-desktop] .print-brand h1 { font-size: var(--compact-brand); }
+[data-desktop] .masthead > h2 { font-size: var(--compact-edition); }
+[data-desktop] .story h3 { font-size: var(--compact-title); }
+[data-desktop] .summary { font-size: var(--compact-body); }
+[data-desktop] .summary.missing-summary { font-size: 12px; }
+[data-desktop] .dialog-header h2 { font-size: var(--compact-dialog); }
+[data-desktop] .desktop-text-size {
+  margin-bottom: 13px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--line);
+}
+
+/* Reading styles share the receipt markup. Only the selected style supplies
+   its colors, type sizes, and editorial rhythm. */
+:root:where([data-style="editorial"], [data-style="terminal"], [data-style="quiet"], [data-style="workspace"]) {
+  --font-step: 0px;
+  --body-size: 14px;
+  --heading-size: 17px;
+  --note-size: 12px;
+  --radius: 5px;
+  --chrome: var(--paper);
+  --control: var(--paper);
+  --badge: var(--selected);
+  --mono: var(--reading);
+  background: var(--paper);
+  scrollbar-color: var(--line) var(--paper);
+}
+:root[data-desktop]:is([data-style="editorial"], [data-style="terminal"], [data-style="quiet"], [data-style="workspace"]) {
+  --font-step: -1px;
+}
+:root[data-desktop][data-font-size="small"]:is([data-style="editorial"], [data-style="terminal"], [data-style="quiet"], [data-style="workspace"]) {
+  --font-step: -2px;
+}
+:root[data-desktop][data-font-size="large"]:is([data-style="editorial"], [data-style="terminal"], [data-style="quiet"], [data-style="workspace"]) {
+  --font-step: 1px;
+}
+[data-style="editorial"] {
+  --reading: Georgia, "Times New Roman", serif;
+  --paper: #fbf7ee;
+  --ink: #2a241d;
+  --body-ink: #40372e;
+  --muted: #665a4e;
+  --accent: #982d24;
+  --line: #bcafa0;
+  --focus: #ad3026;
+  --selected: #f5e6dc;
+  --control: #fffaf4;
+  --error: #982d24;
+  --brand-size: 35px;
+  --edition-size: 14px;
+  --heading-size: 18px;
+  --body-size: 15px;
+  --dialog-size: 23px;
+  --radius: 2px;
+}
+[data-style="terminal"] {
+  --reading: Menlo, "Cascadia Mono", Consolas, monospace;
+  --paper: #1c211f;
+  --ink: #f1eee3;
+  --body-ink: #d8d8ca;
+  --muted: #abb3aa;
+  --accent: #e4c586;
+  --line: #54605a;
+  --focus: #e4c586;
+  --selected: #353b31;
+  --chrome: #232925;
+  --control: #262e28;
+  --error: #ffad9b;
+  --brand-size: 25px;
+  --edition-size: 12px;
+  --heading-size: 15px;
+  --body-size: 13px;
+  --dialog-size: 18px;
+  --radius: 2px;
+  color-scheme: dark;
+}
+[data-style="quiet"] {
+  --reading: -apple-system, "Segoe UI", system-ui, sans-serif;
+  --paper: #f8fafc;
+  --ink: #192635;
+  --body-ink: #344359;
+  --muted: #54677b;
+  --accent: #285d8c;
+  --line: #d4dde8;
+  --focus: #285d8c;
+  --selected: #e1edf6;
+  --control: #fff;
+  --error: #a2373b;
+  --brand-size: 21px;
+  --edition-size: 27px;
+  --heading-size: 18px;
+  --body-size: 14px;
+  --dialog-size: 22px;
+  --radius: 12px;
+}
+[data-style="workspace"] {
+  --reading: -apple-system, "Segoe UI", system-ui, sans-serif;
+  --paper: #fff;
+  --ink: #212c3a;
+  --body-ink: #334157;
+  --muted: #52647a;
+  --accent: #265bc0;
+  --line: #cfd9e6;
+  --focus: #265bc0;
+  --selected: #e8effa;
+  --chrome: #f0f4f9;
+  --badge: #f2f5f9;
+  --error: #aa3337;
+  --brand-size: 24px;
+  --edition-size: 18px;
+  --heading-size: 16px;
+  --body-size: 13px;
+  --dialog-size: 20px;
+  --radius: 7px;
+}
+
+/* Shared reading and control styles. :is() matches the root's specificity
+   without forcing individual rules for each style. */
+:root:is([data-style="editorial"], [data-style="terminal"], [data-style="quiet"], [data-style="workspace"]) {
+  .receipt {
+    width: min(100%, 460px);
+    overflow-wrap: anywhere;
+  }
+  .receipt::before { background: var(--paper); mask: none; }
+  .receipt::after { display: none; }
+  .toolbar { border-color: var(--line); background: var(--chrome); }
+  .toolbar button { font-size: max(11px, calc(12px + var(--font-step))); }
+  .toolbar button:hover { background: var(--selected); }
+  .toolbar #desktop-collapse { font-size: 23px; }
+  .print-brand h1 { font-size: calc(var(--brand-size) + var(--font-step)); }
+  .masthead > h2 { font-size: calc(var(--edition-size) + var(--font-step)); }
+  .column-head { color: var(--muted); }
+  .story h3 { font-size: calc(var(--heading-size) + var(--font-step)); }
+  .summary, dialog { font-size: calc(var(--body-size) + var(--font-step)); }
+  .summary.missing-summary { font-size: max(11px, calc(var(--note-size) + var(--font-step))); }
+  .dialog-header h2, .options-body h2 { font-size: calc(var(--dialog-size) + var(--font-step)); }
+  & dialog { border-color: var(--line); border-radius: var(--radius); line-height: 1.45; }
+  & dialog summary { min-height: 28px; }
+  .chips span, .solid, .outline, textarea, select,
+  .connection-fields input, .search-field input { border-radius: var(--radius); border-color: var(--line); }
+  & textarea, & select, .connection-fields input, .search-field input,
+  .personal-note textarea { background: var(--control); color: var(--ink); }
+  .solid { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+  .outline { color: var(--ink); }
+  .chips input:checked + span, .outline[aria-pressed="true"] {
+    background: var(--selected);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  & a, .original, .coverage a { color: var(--accent); }
+  .story-title { color: inherit; }
+  .has-read .story-title { color: var(--muted); }
+  .is-exploration .reason { border-color: var(--accent); }
+  #settings-error, #restore-error, .explore-preview.is-error #explore-preview-status { color: var(--error); }
+  & input, & textarea, & select, & button, & input::file-selector-button { font-family: inherit; }
+  & input[type="checkbox"], & input[type="radio"] { accent-color: var(--accent); }
+}
+
+/* Editorial. A single-column front page with a real lead story. */
+[data-style="editorial"] {
+  .print-brand {
+    border-top: 3px solid var(--accent);
+    text-align: start;
+    margin-top: 14px;
+    padding: 10px 0 15px;
+  }
+  .coffee { display: none; }
+  .print-brand h1 { letter-spacing: -.045em; margin: 0; }
+  .print-brand .tagline { font-style: italic; font-size: 12px; }
+  .masthead > h2 {
+    border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--line);
+    padding: 7px 0;
+    text-align: start;
+    letter-spacing: .085em;
+  }
+  .slip { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 10px; }
+  .slip div { gap: 4px; }
+  .slip div + div { margin: 0; }
+  .slip dt { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .column-head { border-bottom: 2px solid var(--ink); justify-content: flex-end; display: flex; }
+  .column-head > span:not(#issue-count) { display: none; }
+  .story article { grid-template-columns: 24px minmax(0, 1fr); }
+  .story { padding-block: 16px; border-bottom-style: solid; }
+  .story h3 { line-height: 1.22; margin-block: 5px 9px; }
+  .receipt:has(#today-tab[aria-current]) .story:first-child article { display: block; }
+  .receipt:has(#today-tab[aria-current]) .story:first-child .story-index { display: none; }
+  .receipt:has(#today-tab[aria-current]) .story:first-child h3 {
+    font-size: calc(25px + var(--font-step));
+    font-weight: 700;
+    letter-spacing: -.035em;
+  }
+  .receipt:has(#today-tab[aria-current]) .story:first-child .topic { color: var(--accent); }
+  .reason { font-style: italic; }
+}
+
+/* Terminal. A dense command output rhythm with warm, restrained emphasis. */
+[data-style="terminal"] {
+  .toolbar { gap: 3px; }
+  .toolbar button { font-size: 11px; padding-inline: 3px; }
+  .print-brand { text-align: start; padding: 12px 0 10px; }
+  .coffee, .print-brand .tagline { display: none; }
+  .print-brand h1 { margin: 0; letter-spacing: -.045em; }
+  .print-brand h1::before { content: "› "; color: var(--accent); }
+  .masthead > h2 { text-align: start; color: var(--accent); padding-top: 8px; }
+  .slip { margin: 7px 0 10px; }
+  .column-head { border-bottom-style: solid; }
+  .story { padding-block: 11px 9px; }
+  .story h3 { margin-block: 4px; line-height: 1.35; letter-spacing: -.025em; }
+  .story article { grid-template-columns: 19px minmax(0, 1fr); }
+  .story-index { color: var(--accent); }
+  .metadata, .reason { font-size: max(11px, calc(12px + var(--font-step))); }
+  .story-actions { margin: 0; }
+  .notice button, .state button { border-color: var(--line); }
+  & dialog::backdrop { background: #0f1312ba; }
+}
+
+/* Quiet. Give the edition title and the articles most of the available room. */
+[data-style="quiet"] {
+  .toolbar { border-bottom-style: solid; }
+  .toolbar button[aria-current] { background: var(--selected); text-decoration: none; color: var(--accent); }
+  .toolbar button { padding-inline: 6px; min-height: 32px; border-radius: 7px; }
+  .print-brand { display: none; }
+  .masthead > h2 {
+    text-align: start;
+    text-transform: none;
+    border: 0;
+    padding: 22px 0 0;
+    letter-spacing: -.035em;
+    line-height: 1.12;
+  }
+  .slip { margin: 7px 0 12px; }
+  .slip div { justify-content: flex-start; }
+  .slip dt { display: none; }
+  .slip div + div { margin: 0; }
+  .slip { display: flex; gap: 8px; justify-content: space-between; }
+  .column-head { display: flex; min-height: 21px; justify-content: flex-end; border-bottom-style: solid; }
+  .column-head > span:not(#issue-count) { display: none; }
+  .story { padding-block: 16px; border-bottom: 1px solid var(--line); }
+  .story article { display: block; }
+  .story-index { display: none; }
+  .has-read .story-index { display: block; float: right; font-size: 0; }
+  .has-read .story-index::after { font-size: 13px; }
+  .story h3 { font-weight: 680; line-height: 1.22; margin-block: 7px; }
+  .summary { line-height: 1.55; }
+  .reason { color: var(--muted); }
+  .story-actions button { border-radius: 7px; padding-inline: 7px; }
+  .story-actions button:hover { background: var(--selected); }
+  .dialog-header, .settings-section { border-style: solid; border-color: var(--line); }
+}
+
+/* Workspace. One bordered activity list, with compact status and source labels. */
+[data-style="workspace"] {
+  .toolbar { border-bottom: 1px solid var(--line); }
+  .print-brand { padding: 13px 0 5px; text-align: start; }
+  .print-brand h1 { margin: 0; letter-spacing: -.025em; }
+  .coffee, .print-brand .tagline { display: none; }
+  .masthead > h2 { padding-top: 0; border: 0; text-transform: none; text-align: start; letter-spacing: 0; }
+  .slip { margin-block: 6px 12px; }
+  .slip div { justify-content: flex-start; }
+  .slip div + div { margin-block-start: 0; }
+  .slip dt { min-width: 30px; }
+  .column-head {
+    background: var(--chrome);
+    border: 1px solid var(--line);
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 7px 9px;
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    font-size: 12px;
+    text-transform: none;
+  }
+  .stories:not(:empty) { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
+  .story { padding: 10px 9px 8px; border-color: var(--line); border-bottom-style: solid; }
+  .story:last-child { border: 0; }
+  .story article { grid-template-columns: 22px minmax(0, 1fr); }
+  .story-index {
+    background: var(--badge);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    min-height: 20px;
+    text-align: center;
+  }
+  .metadata { gap: 2px 6px; }
+  .metadata .topic { color: var(--accent); font-weight: 650; }
+  .story h3 { line-height: 1.25; }
+  .story-actions { margin: 0; }
+  .settings-section { border-top-style: solid; }
+}
+
+/* The sheet owns its header and actions. Only settings content scrolls. */
+#preferences { max-height: none; overflow: hidden; }
+#settings-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(690px, calc(100vh - 24px));
+  max-height: min(690px, calc(100dvh - 24px));
+  padding: 0;
+}
+#settings-form > .dialog-header,
+#settings-form > .dialog-footer {
+  margin: 0;
+  padding: 10px 16px;
+}
+#settings-form > .dialog-header button { flex: none; }
+#settings-form > .dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+#settings-error { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+.settings-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 14px;
+  padding: 14px 16px 18px;
+}
+#reading-layout { margin-bottom: 15px; }
+.summary-toggle {
+  display: none;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: underline;
+}
+[data-layout="headlines"] .summary-toggle { display: inline-block; }
+[data-layout="headlines"] .summary-toggle[aria-expanded="false"] + .story-details { display: none; }
+.followup {
+  padding: 5px 0 5px 9px;
+  margin: 8px 0 5px;
+  border-inline-start: 2px solid var(--accent);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.followup a { display: block; color: var(--accent); }
+#past-edition-stories { padding-inline-start: 20px; }
+#past-edition-stories li { padding-block: 8px; border-bottom: 1px solid var(--line); }
+#past-edition-stories p { margin-block: 4px 0; overflow-wrap: anywhere; }
+
+[data-style="receipt"] #preferences {
+  background: var(--paper) url("/receipt-paper.webp") center top / 100% 720px;
+}
+[data-style="receipt"] #settings-form > .dialog-header,
+[data-style="receipt"] #settings-form > .dialog-footer { background: var(--paper); }
+
+[data-style="editorial"] {
+  .receipt::before {
+    background: linear-gradient(90deg, #4f392913, transparent 10%, transparent 94%, #4f392909),
+      linear-gradient(#fbf7eee8, #fbf7eee8), url("/receipt-paper.webp") top center / 100% 720px;
+  }
+  #settings-form > .dialog-header { border-bottom: 2px solid var(--ink); }
+  #settings-form > .dialog-footer .solid { background: var(--accent); border-color: var(--accent); }
+}
+
+[data-style="terminal"] {
+  --reading: "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
+  --paper: #252320;
+  --chrome: #2f2b27;
+  --ink: #f1e9dc;
+  --body-ink: #dbd1c3;
+  --muted: #c0b5a6;
+  --accent: #efac87;
+  --selected: #44372f;
+  --focus: #efac87;
+  --line: #60554b;
+  --control: #292622;
+  .receipt::before {
+    background: radial-gradient(ellipse at 100% 0%, #64462e36, transparent 390px), var(--paper);
+  }
+  .print-brand { border-bottom: 1px solid var(--line); }
+  .masthead > h2 { border-top: 0; }
+  .toolbar button[aria-current] { color: var(--accent); }
+  .story-actions button:hover, .story-actions button:focus-visible { color: var(--accent); }
+}
+
+[data-style="quiet"] {
+  --paper: #f5f8fb;
+  --chrome: #f3f7fc;
+  .receipt::before {
+    background: linear-gradient(164deg, #dde9f5 0%, #eff7fc 190px, transparent 430px), var(--paper);
+  }
+  .toolbar {
+    margin-inline: -4px;
+    padding-inline: 6px;
+    border: 1px solid #cbd9e7;
+    border-radius: 11px;
+    box-shadow: inset 0 1px 0 #fff, 0 3px 12px #1f477014;
+  }
+  .masthead > h2 { padding-top: 17px; }
+  #preferences { box-shadow: 0 20px 48px #1a3b5b45; }
+  @supports (backdrop-filter: blur(8px)) {
+    .toolbar, #settings-form > .dialog-header {
+      background: #f4f8fbea;
+      backdrop-filter: blur(12px) saturate(138%);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .toolbar, #settings-form > .dialog-header {
+      background: var(--paper);
+      backdrop-filter: none;
+    }
+  }
+}
+
+[data-style="workspace"] {
+  .receipt::before { background: linear-gradient(#ecf2f9, var(--paper) 250px); }
+  .toolbar { background: transparent; }
+  .story-index { font-variant-numeric: tabular-nums; }
+  .settings-scroll fieldset + fieldset { border-top: 1px solid var(--line); padding-top: 9px; }
 }

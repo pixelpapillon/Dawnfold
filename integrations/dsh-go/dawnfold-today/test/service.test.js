@@ -43,7 +43,7 @@ test('the first subscriber gets loading data, then the six-story edition', async
 
   assert.equal(updates.length, 2);
   assert.equal(updates[1].heading, 'Dawnfold Today · Monday, December 28, 2026');
-  assert.equal(updates[1].status, '6 stories');
+  assert.equal(updates[1].status, '6 stories · Cached');
   assert.equal(updates[1].rows.length, 6);
   assert.equal(updates[1].rows[0].title, STORIES[0].title);
   assert.equal(updates[1].rows[5].icon, 'video');
@@ -65,19 +65,19 @@ test('subscribers inside the freshness window reuse the loaded edition', async (
   assert.equal(runner.calls.length, 1);
   assert.equal(second.length, 1);
   assert.equal(second[0].rows.length, 6);
-  assert.equal(second[0].status, '6 stories');
+  assert.equal(second[0].status, '6 stories · Cached');
 
   clock += FRESH_MS + 1;
   const third = [];
   service.subscribe((data) => third.push(data));
   assert.equal(runner.calls.length, 2);
   assert.equal(third.length, 1);
-  assert.equal(third[0].status, '6 stories · Refreshing...');
+  assert.equal(third[0].status, '6 stories · Cached · Refreshing...');
   assert.equal(third[0].rows.length, 6);
 
   runner.calls[1].resolve(normalizedEdition({ skipped: 1 }));
   await flush();
-  assert.equal(third.at(-1).status, '6 stories · 1 skipped');
+  assert.equal(third.at(-1).status, '6 stories · 1 skipped · Cached');
 });
 
 test('refresh is single-flight, shows refreshing state and updates the day', async () => {
@@ -91,7 +91,7 @@ test('refresh is single-flight, shows refreshing state and updates the day', asy
   const pending = service.refresh();
   await flush();
   assert.equal(runner.calls.length, 2);
-  assert.equal(updates.at(-1).status, '6 stories · Refreshing...');
+  assert.equal(updates.at(-1).status, '6 stories · Cached · Refreshing...');
   assert.equal(updates.at(-1).rows.length, 6);
 
   assert.equal(service.refresh(), pending);
@@ -103,7 +103,7 @@ test('refresh is single-flight, shows refreshing state and updates the day', asy
   await flush();
 
   assert.equal(updates.at(-1).heading, 'Dawnfold Today · Tuesday, December 29, 2026');
-  assert.equal(updates.at(-1).status, '6 stories');
+  assert.equal(updates.at(-1).status, '6 stories · Cached');
 });
 
 test('a failure before any edition shows a safe message and refresh retries', async () => {
@@ -116,7 +116,7 @@ test('a failure before any edition shows a safe message and refresh retries', as
   runner.calls[0].reject(new EditionError('not-installed', note));
   await flush();
 
-  assert.equal(updates.at(-1).status, note);
+  assert.equal(updates.at(-1).status, `${note} Tap Refresh to retry.`);
   assert.deepEqual(updates.at(-1).rows, []);
   assert.equal(updates.at(-1).heading, 'Dawnfold Today');
 
@@ -128,7 +128,7 @@ test('a failure before any edition shows a safe message and refresh retries', as
   runner.calls[1].resolve(normalizedEdition());
   await retry;
   await flush();
-  assert.equal(updates.at(-1).status, '6 stories');
+  assert.equal(updates.at(-1).status, '6 stories · Cached');
   assert.equal(updates.at(-1).rows.length, 6);
 });
 
@@ -149,14 +149,14 @@ test('a failure after an edition keeps the last edition and clears the notice on
   const stale = updates.at(-1);
   assert.equal(stale.heading, 'Dawnfold Today · Monday, December 28, 2026');
   assert.equal(stale.rows.length, 6);
-  assert.equal(stale.status, '6 stories · Dawnfold did not answer in time. Showing the last edition.');
+  assert.equal(stale.status, '6 stories · Cached · Stale · Dawnfold did not answer in time. Tap Refresh to retry.');
 
   const again = service.refresh();
   await flush();
   runner.calls[2].resolve(normalizedEdition({ skipped: 1 }));
   await again;
   await flush();
-  assert.equal(updates.at(-1).status, '6 stories · 1 skipped');
+  assert.equal(updates.at(-1).status, '6 stories · 1 skipped · Cached');
   assert.equal(updates.at(-1).rows.length, 6);
 });
 
@@ -184,14 +184,14 @@ test('unsubscribing stops delivery and a throwing listener does not block others
   await flush();
   assert.equal(a.length, 2);
   assert.equal(b.length, 3);
-  assert.equal(b.at(-1).status, '6 stories · Refreshing...');
+  assert.equal(b.at(-1).status, '6 stories · Cached · Refreshing...');
 
   runner.calls[1].resolve(normalizedEdition());
   await pending;
   await flush();
   assert.equal(a.length, 2);
   assert.equal(b.length, 4);
-  assert.equal(b.at(-1).status, '6 stories');
+  assert.equal(b.at(-1).status, '6 stories · Cached');
 });
 
 test('dispose cancels the in-flight run and ignores everything after it', async () => {
@@ -240,10 +240,10 @@ test('linkFor only trusts an integer index into the shown rows', async () => {
 
 test('status lines are honest for skipped, empty and one-story editions', async () => {
   const cases = [
-    [normalizedEdition({ skipped: 2 }), '6 stories · 2 skipped'],
-    [{ schema: 1, day: DAY, stories: [], skipped: 0 }, "No stories in today's edition."],
-    [{ schema: 1, day: DAY, stories: [], skipped: 3 }, "No readable stories in today's edition (3 skipped)."],
-    [{ schema: 1, day: DAY, stories: [STORIES[0]], skipped: 0 }, '1 story'],
+    [normalizedEdition({ skipped: 2 }), '6 stories · 2 skipped · Cached'],
+    [{ schema: 1, day: DAY, stories: [], skipped: 0 }, "No stories in today's edition. Refresh to retry."],
+    [{ schema: 1, day: DAY, stories: [], skipped: 3 }, "No readable stories in today's edition (3 skipped). Refresh to retry."],
+    [{ schema: 1, day: DAY, stories: [STORIES[0]], skipped: 0 }, '1 story · Cached'],
   ];
   for (const [edition, expected] of cases) {
     const runner = makeFakeRunner();
@@ -277,7 +277,7 @@ test('rows dropped for the data budget are reported and cannot be linked', async
   assert.ok(last.rows.length >= 1 && last.rows.length < stories.length);
   const dropped = stories.length - last.rows.length;
   const noun = last.rows.length === 1 ? 'story' : 'stories';
-  assert.equal(last.status, `${last.rows.length} ${noun} · ${dropped} skipped`);
+  assert.equal(last.status, `${last.rows.length} ${noun} · ${dropped} skipped · Cached`);
   assert.equal(service.linkFor({ index: last.rows.length - 1 }).url, stories[last.rows.length - 1].url);
   assert.equal(service.linkFor({ index: last.rows.length }), undefined);
 });

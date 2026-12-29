@@ -7,17 +7,17 @@ import { EditionError, buildRows, formatDay, safeUrl } from './portable.js';
 export const FRESH_MS = 30_000;
 
 const LOADING = "Loading today's edition...";
-const NO_STORIES = "No stories in today's edition.";
+const NO_STORIES = "No stories in today's edition. Refresh to retry.";
 const FALLBACK_MESSAGE = "Dawnfold could not prepare today's edition.";
 
 function countLine(edition, rows, dropped) {
   const skipped = (edition.skipped || 0) + dropped;
   if (rows.length === 0) {
-    if (skipped > 0) return `No readable stories in today's edition (${skipped} skipped).`;
+    if (skipped > 0) return `No readable stories in today's edition (${skipped} skipped). Refresh to retry.`;
     return NO_STORIES;
   }
   const base = `${rows.length} ${rows.length === 1 ? 'story' : 'stories'}`;
-  return skipped > 0 ? `${base} · ${skipped} skipped` : base;
+  return skipped > 0 ? `${base} · ${skipped} skipped · Cached` : `${base} · Cached`;
 }
 
 function safeMessage(error) {
@@ -54,9 +54,13 @@ export function createTodayService({ runner, now = Date.now, freshMs = FRESH_MS 
         : LOADING;
     } else if (snapshot.edition) {
       const base = countLine(snapshot.edition, snapshot.rows, snapshot.dropped);
-      status = snapshot.notice ? `${base} · ${snapshot.notice} Showing the last edition.` : base;
+      status = snapshot.notice
+        ? `${base} · Stale · ${snapshot.notice} Tap Refresh to retry.`
+        : base;
     } else {
-      status = snapshot.notice || LOADING;
+      status = snapshot.notice
+        ? `${snapshot.notice} Tap Refresh to retry.`
+        : LOADING;
     }
     return { heading, status, rows: snapshot.rows };
   }

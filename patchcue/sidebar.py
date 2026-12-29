@@ -11,10 +11,25 @@ from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-from . import activity, backup, connectors, library
+from . import activity, backup, connectors, library, reading
 from .core import DAY, Invalid
-from .news import WORLD_SLOTS, ARCHIVED_SOURCES, DEFAULT_FEEDS, FEEDS, TOPICS, FeedFailure, collect, import_text, select_issue
+from .news import (
+    ARCHIVED_SOURCES,
+    DEFAULT_FEEDS,
+    EXPLORATION,
+    FEEDS,
+    ISSUE_SIZE,
+    TOPICS,
+    WORLD_SLOTS,
+    FeedFailure,
+    collect,
+    configured_feeds,
+    group_stories,
+    import_text,
+    select_issue,
+)
 from .retry import MAX_RETRY_AFTER, retry_delay
 
 ASSETS = {
@@ -135,7 +150,8 @@ def default_state_path():
 
 def preferences(payload):
     result = {}
-    for field, options in (("topics", TOPICS), ("muted", TOPICS), ("sources", FEEDS)):
+    feeds = configured_feeds()
+    for field, options in (("topics", TOPICS), ("muted", TOPICS), ("sources", feeds)):
         choice = payload.get(field)
         if not isinstance(choice, list) or any(
             not isinstance(key, str) or key not in options for key in choice
@@ -193,8 +209,11 @@ def due_sources(state, now, force=False, today=None):
     checked_today = state.get("checked") == today
     checked = set(state.get("checked_sources", ())) if checked_today else set()
     cache = state.get("cache", {})
+    available = configured_feeds()
     due = []
     for key in state.get("prefs", {}).get("sources", ()):
+        if key not in available:
+            continue
         cached = cache.get(key) or {}
         stored_retry_at = cached.get("retryAt", 0) or 0
         retry_at = _active_retry_at(cached, now)
@@ -214,8 +233,11 @@ def next_refresh_delay(state, now):
     checked_today = state.get("checked") == today
     checked = set(state.get("checked_sources", ())) if checked_today else set()
     cache = state.get("cache", {})
+    available = configured_feeds()
     deadlines = []
     for key in enabled:
+        if key not in available:
+            continue
         cached = cache.get(key) or {}
         stored_retry_at = cached.get("retryAt", 0) or 0
         retry_at = _active_retry_at(cached, now)
@@ -230,6 +252,10 @@ def _schedule_signature(state):
     """Return the persisted scheduling fields used to detect refresh progress."""
     return (state.get("prefs", {}), state.get("cache", {}),
             state.get("checked", ""), state.get("checked_sources", []))
+
+
+def _today():
+    return date.today().isoformat()
 
 
 class Newsroom:
@@ -293,7 +319,9 @@ class Newsroom:
                  conn.execute("SELECT key,value FROM news_state")}
         return {
             "prefs": DEFAULTS, "cache": {}, "saved": {}, "hidden": {}, "opened": {}, "less": {},
-            "checked": "", "checked_sources": [], "updated": 0, **state,
+            "checked": "", "checked_sources": [], "updated": 0, "paused_connections": [],
+            "activity_epochs": {}, "reading_feedback": {}, "tracked_stories": {},
+            "daily_editions": {}, **state,
         }
 
     def write(self, *, articles=(), observed_at=None, **changes):
@@ -327,8 +355,12 @@ class Newsroom:
                 if stopping is not None and stopping.is_set():
                     break
                 ident = connection["id"]
-                if not any(row["id"] == ident for row in self.read().get("connections", [])):
-                    continue
+                with self.lock:
+                    state = self.read()
+                    if (ident in state.get("paused_connections", ()) or
+                            not any(row["id"] == ident for row in state.get("connections", []))):
+                        continue
+                    epoch = state.get("activity_epochs", {}).get(ident, 0)
                 try:
                     messages = self.adapters[connection["host"]](connection["root"], now)
                     evidence = activity.observe(messages, now)
@@ -342,7 +374,9 @@ class Newsroom:
                     if stopping is not None and stopping.is_set():
                         break
                     state = self.read()
-                    if not any(row["id"] == ident for row in state.get("connections", [])):
+                    if (ident in state.get("paused_connections", ()) or
+                            state.get("activity_epochs", {}).get(ident, 0) != epoch or
+                            not any(row["id"] == ident for row in state.get("connections", []))):
                         continue
                     summaries = state.get("activity_summaries", {})
                     health = state.get("activity_health", {})
@@ -374,14 +408,35 @@ class Newsroom:
                 if entry is None:
                     raise Invalid("This connection is no longer available.")
                 connections.remove(entry)
+                epochs = state.get("activity_epochs", {})
+                epochs.pop(ident, None)
+                paused = [key for key in state.get("paused_connections", ()) if key != ident]
                 summaries, health = state.get("activity_summaries", {}), state.get("activity_health", {})
                 summaries.pop(ident, None)
                 health.pop(ident, None)
                 decisions = state.get("project_decisions", {})
                 if not any(row["project"] == entry["project"] for row in connections):
                     decisions.pop(entry["project"], None)
-                self.write(connections=connections, activity_summaries=summaries, activity_health=health,
+                self.write(connections=connections, paused_connections=paused,
+                           activity_epochs=epochs,
+                           activity_summaries=summaries, activity_health=health,
                            project_decisions=decisions)
+            elif operation in ("pause", "resume"):
+                ident = payload.get("id")
+                if not any(row["id"] == ident for row in connections):
+                    raise Invalid("This connection is no longer available.")
+                paused = [key for key in state.get("paused_connections", ())
+                          if any(row["id"] == key for row in connections)]
+                is_paused = ident in paused
+                if operation == "pause" and not is_paused:
+                    paused.append(ident)
+                elif operation == "resume" and is_paused:
+                    paused.remove(ident)
+                else:
+                    return self.snapshot()
+                epochs = state.get("activity_epochs", {})
+                epochs[ident] = epochs.get(ident, 0) + 1
+                self.write(paused_connections=paused, activity_epochs=epochs)
             elif operation in ("complete", "reopen"):
                 ident = payload.get("id")
                 if not any(row["project"] == ident for row in connections):
@@ -472,6 +527,17 @@ class Newsroom:
         with self.lock:
             return self._snapshot()
 
+    def adopt_cached_edition(self):
+        """Publish today's cache once when upgrading from a pre-snapshot reader."""
+        with self.lock:
+            state = self.read()
+            today = _today()
+            if state["checked"] != today or not state["updated"] or self._edition(state, today):
+                return
+            issue = self.compose(state, use_saved=False)["issue"]
+            if issue:
+                self.write(daily_editions=self._edition_update(state, issue, today, int(time.time())))
+
     def preview(self, payload):
         """Return the day and issue for an ephemeral exploration level."""
         level = preview_level(payload)
@@ -479,18 +545,75 @@ class Newsroom:
             preview = self._snapshot(prefs_override={"explore": level})
         return {"day": preview["day"], "issue": preview["issue"]}
 
-    def _snapshot(self, prefs_override=None):
-        return self.compose(self.read(), prefs_override, self.skipped)
+    def _snapshot(self, prefs_override=None, *, use_saved=True, state=None):
+        state = self.read() if state is None else state
+        return self.compose(state, prefs_override, self.skipped, use_saved=use_saved)
 
     @staticmethod
-    def compose(state, prefs_override=None, skipped=None):
+    def _edition(state, day=None):
+        editions = state.get("daily_editions", {})
+        day = _today() if day is None else day
+        record = editions.get(day)
+        return (record if isinstance(record, dict) and record.get("day") == day
+                and isinstance(record.get("stories"), list) else None)
+
+    @staticmethod
+    def _edition_update(state, stories, day, now, *, published_at=None):
+        editions = {
+            key: value for key, value in state.get("daily_editions", {}).items()
+            if isinstance(key, str) and isinstance(value, dict)
+            and value.get("publishedAt", 0) >= now - 60 * DAY
+        }
+        editions[day] = reading.edition_record(
+            stories[:ISSUE_SIZE], day, now if published_at is None else published_at,
+        )
+        return editions
+
+    @staticmethod
+    def _fill_edition(stored, candidates, exploration):
+        """Leave published positions intact while filling genuinely new slots."""
+        issue = list(stored)
+        known = {story["id"] for story in issue}
+        limits = {"world": WORLD_SLOTS, "explore": EXPLORATION[exploration]}
+        remaining = {
+            reason: limit - sum(story.get("reason") == reason for story in issue)
+            for reason, limit in limits.items()
+        }
+        for candidate in candidates:
+            if len(issue) >= ISSUE_SIZE:
+                break
+            reason = candidate.get("reason")
+            if candidate["id"] in known or remaining.get(reason, 1) <= 0:
+                continue
+            if len(group_stories([*issue, candidate])) <= len(issue):
+                continue
+            issue.append(candidate)
+            known.add(candidate["id"])
+            if reason in remaining:
+                remaining[reason] -= 1
+        return issue
+
+    def history(self, day):
+        if not isinstance(day, str):
+            raise Invalid("Choose a calendar day.")
+        try:
+            date.fromisoformat(day)
+        except ValueError as error:
+            raise Invalid("Choose a calendar day.") from error
+        with self.lock:
+            record = self._edition(self.read(), day)
+        return record or {"day": day, "publishedAt": 0, "stories": []}
+
+    @staticmethod
+    def compose(state, prefs_override=None, skipped=None, *, use_saved=True):
         """Select the same issue for the sidebar, previews and offline readers."""
         clock = time.time()
         today, now = date.today().isoformat(), int(clock)
         prefs = state["prefs"]
         if prefs_override is not None:
             prefs = {**prefs, **prefs_override}
-        enabled = prefs["sources"]
+        feeds = configured_feeds()
+        enabled = [key for key in prefs["sources"] if key in feeds]
         needs_refresh = bool(due_sources(state, clock, today=today))
         active = {key: state["cache"].get(key, {}) for key in enabled}
         health = {key: {
@@ -499,34 +622,78 @@ class Newsroom:
             "retryAt": _active_retry_at(item, now),
             "count": len(item.get("stories", [])),
         } for key, item in active.items()}
-        stories = [story for item in active.values() if now - item.get("at", 0) <= 7 * DAY
-                   for story in item.get("stories", [])]
         hidden = {key: at for key, at in state["hidden"].items() if now - at <= 45 * DAY}
         connections = state.get("connections", [])
+        paused = [ident for ident in state.get("paused_connections", ())
+                  if any(row["id"] == ident for row in connections)]
         work = activity.profile(connections, state.get("activity_summaries", {}),
                                 state.get("project_decisions", {}), now)
-        personalize = state.get("activity_personalize", True)
+        personalize = state.get("activity_personalize", False)
         less = {key: until for key, until in state["less"].items() if until > now}
         opened = {key: at for key, at in state["opened"].items() if now - at <= 45 * DAY}
-        previously_read = {key for key, at in opened.items() if date.fromtimestamp(at).isoformat() < today}
-        issue = select_issue(stories, prefs, hidden, now, context=work if personalize else None,
-                             less=less, previously_read=previously_read, world_slots=WORLD_SLOTS)
+        tracked = state.get("tracked_stories", {})
+        tracked_rows = list(tracked.values()) if isinstance(tracked, dict) else []
+        stored = Newsroom._edition(state) if use_saved and prefs_override is None else None
+        if stored is None:
+            stories = [
+                story for item in active.values() if now - item.get("at", 0) <= 7 * DAY
+                for story in item.get("stories", [])
+            ]
+            previously_read = {
+                key for key, at in opened.items() if date.fromtimestamp(at).isoformat() < today
+            }
+            selection_options = {
+                "context": work if personalize else None,
+                "less": less,
+                "previously_read": previously_read,
+                "world_slots": WORLD_SLOTS,
+            }
+            affinity = reading.feedback_affinity(state, now)
+            if affinity:
+                selection_options["affinity"] = affinity
+            followup_rows = reading.followups(stories, tracked_rows, now)
+            if followup_rows:
+                selection_options["followups"] = followup_rows
+            issue = select_issue(stories, prefs, hidden, now, **selection_options)
+        else:
+            muted = set(prefs.get("muted", ()))
+            hidden_today = {
+                key for key, at in hidden.items()
+                if date.fromtimestamp(at).isoformat() == today
+            }
+            issue = [
+                story for story in stored["stories"]
+                if story.get("source") in enabled
+                and not muted.intersection(story.get("topics", ()))
+                and story.get("id") not in hidden_today
+            ]
         return {
             "day": today, "checked": state["checked"], "updated": state["updated"],
             "refreshing": needs_refresh, "prefs": prefs, "health": health, "issue": issue,
             "saved": sorted(state["saved"].values(), key=lambda story: -story["savedAt"]),
             "topics": {key: label for key, (label, _) in TOPICS.items()},
             "sources": {key: {"name": value[0], "url": value[1], "kind": value[3]}
-                        for key, value in FEEDS.items()},
+                        for key, value in feeds.items()},
             "archivedSources": ARCHIVED_SOURCES,
             "note": state.get("note", ""),
             "connections": connections,
+            "pausedConnections": paused,
             "connectionHealth": state.get("activity_health", {}),
             "activity": work,
             "activityPersonalize": personalize,
             "opened": list(opened),
             "less": less,
             "skipped": skipped(hidden) if skipped else [],
+            "editions": [
+                {"day": key, "publishedAt": value.get("publishedAt", 0),
+                 "count": len(value.get("stories", []))}
+                for key, value in sorted(state.get("daily_editions", {}).items())
+                if isinstance(value, dict) and isinstance(value.get("stories"), list)
+            ],
+            "tracking": sorted(
+                (value for value in tracked_rows if isinstance(value, dict)),
+                key=lambda item: item.get("followedAt", 0), reverse=True,
+            ),
         }
 
     def skipped(self, hidden):
@@ -595,13 +762,34 @@ class Newsroom:
                         successful[key] = stories
                 if stopping is not None and stopping.is_set():
                     return None
-                self.write(cache=cache, checked=today, checked_sources=sorted(checked),
-                           hidden={key: at for key, at in state["hidden"].items() if now - at <= 45 * DAY},
-                           opened={key: at for key, at in state["opened"].items() if now - at <= 45 * DAY},
-                           less={key: until for key, until in state["less"].items() if until > now},
-                           articles=(story for stories in successful.values() for story in stories),
-                           observed_at=now,
-                           updated=now if successful else state["updated"])
+                hidden = {key: at for key, at in state["hidden"].items()
+                          if now - at <= 45 * DAY}
+                opened = {key: at for key, at in state["opened"].items()
+                          if now - at <= 45 * DAY}
+                less = {key: until for key, until in state["less"].items() if until > now}
+                changes = {
+                    "cache": cache, "checked": today, "checked_sources": sorted(checked),
+                    "hidden": hidden, "opened": opened, "less": less,
+                    "updated": now if successful else state["updated"],
+                }
+                # Compose against the post-fetch state, not the persisted
+                # edition.  A regular refresh can only append missing slots;
+                # force is the explicit revision path.
+                stored = self._edition(state)
+                published = stored["stories"] if stored else []
+                if any(successful.values()) and (force or len(published) < ISSUE_SIZE):
+                    candidate = self.compose({**state, **changes}, use_saved=False)["issue"]
+                    issue = candidate if force else self._fill_edition(
+                        published, candidate, state["prefs"]["explore"],
+                    )
+                    if issue and issue != published:
+                        changes["daily_editions"] = self._edition_update(
+                            state, issue, today, now,
+                            published_at=stored.get("publishedAt") if stored and not force else None,
+                        )
+                changes["articles"] = (story for stories in successful.values() for story in stories)
+                changes["observed_at"] = now
+                self.write(**changes)
             return self.snapshot()
 
     def topic_feedback(self, payload):
@@ -624,6 +812,23 @@ class Newsroom:
             self.write(prefs=prefs, less=less)
             return self.snapshot()
 
+    def set_preferences(self, payload, previous=None):
+        """Persist server preferences and revise the edition only on change."""
+        revised_prefs = preferences(payload)
+        with self.lock:
+            state = self.read()
+            if previous is not None and state["prefs"] != previous:
+                raise Invalid("Settings changed in another window. Reopen settings to review them.")
+            if state["prefs"] == revised_prefs:
+                return self._snapshot(state=state)
+            now = int(time.time())
+            today = date.today().isoformat()
+            revised_state = {**state, "prefs": revised_prefs}
+            revised = self.compose(revised_state, use_saved=False)
+            editions = self._edition_update(state, revised["issue"], today, now)
+            self.write(prefs=revised_prefs, daily_editions=editions)
+            return self._snapshot(state={**revised_state, "daily_editions": editions})
+
     def action(self, payload):
         action, ident = payload.get("action"), payload.get("id")
         if not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{24}", ident):
@@ -633,26 +838,31 @@ class Newsroom:
             state = self.read()
             saved = state["saved"]
             hidden = {key: at for key, at in state["hidden"].items() if now - at <= 45 * DAY}
+            tracked = state.get("tracked_stories", {})
+            feedback = state.get("reading_feedback", {})
+            current = self.compose(state, skipped=self.skipped)
+            candidate = next((item for item in current["issue"] if item["id"] == ident), None)
+            if candidate is None:
+                candidate = saved.get(ident)
+            if candidate is None:
+                edition = self._edition(state)
+                candidate = next((item for item in (edition or {}).get("stories", ())
+                                  if item.get("id") == ident), None)
+            if candidate is None and action in ("read", "save", "track", "undo"):
+                with closing(sqlite3.connect(self.path)) as conn:
+                    candidate = library.get(conn, ident)
             if action in ("read", "unread"):
                 opened = {key: at for key, at in state["opened"].items() if now - at <= 45 * DAY}
                 if action == "read":
-                    with closing(sqlite3.connect(self.path)) as conn:
-                        if not library.get(conn, ident) and ident not in saved:
-                            raise Invalid("This story is no longer available on this device.")
+                    if candidate is None:
+                        raise Invalid("This story is no longer available on this device.")
                     opened[ident] = now
                 else:
                     opened.pop(ident, None)
-                self.write(opened=opened)
+                feedback = reading.record_feedback(feedback, candidate or {"id": ident}, action, now)
+                self.write(opened=opened, reading_feedback=feedback)
                 return self.snapshot()
             if action == "save":
-                candidate = next((item for item in self.snapshot()["issue"] if item["id"] == ident),
-                                 None)
-                if candidate is None:
-                    with closing(sqlite3.connect(self.path)) as conn:
-                        archived = library.get(conn, ident)
-                    if archived is not None:
-                        candidate = dict(archived, topic=next(iter(archived["topics"]), ""),
-                                         reason="search", coverage=[])
                 if not candidate:
                     raise Invalid("This story is no longer available on this device.")
                 saved[ident] = dict(candidate, savedAt=now)
@@ -662,14 +872,30 @@ class Newsroom:
                 hidden[ident] = now
             elif action == "undo":
                 hidden.pop(ident, None)
+            elif action in ("track", "untrack"):
+                if action == "untrack":
+                    tracked.pop(ident, None)
+                    self.write(tracked_stories=tracked)
+                    return self.snapshot()
+                if candidate is None:
+                    raise Invalid("This story is no longer available on this device.")
+                if ident not in tracked and len(tracked) >= reading.MAX_TRACKED:
+                    raise Invalid("Track up to 32 stories.")
+                if ident not in tracked:
+                    tracked[ident] = reading.track_story(candidate, now)
+                self.write(tracked_stories=tracked)
+                return self.snapshot()
             else:
                 raise Invalid("Unknown action.")
-            self.write(saved=saved, hidden=hidden)
+            if candidate is not None or action == "undo":
+                feedback = reading.record_feedback(feedback, candidate or {"id": ident}, action, now)
+            self.write(saved=saved, hidden=hidden, reading_feedback=feedback)
         return self.snapshot()
 
 
 def create_server(state_path, port=8765, collector=collect, adapters=None):
     room = Newsroom(Path(state_path), collector, adapters)
+    room.adopt_cached_edition()
     assets = files("patchcue").joinpath("panel")
     activity_changed = threading.Event()
     stopping = threading.Event()
@@ -773,13 +999,28 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 self.reply(response)
             elif self.path == "/api/issue":
                 self.respond(room.snapshot)
-            elif self.path == "/api/edition":
-                from .edition import portable
-                self.respond(lambda: portable(room.snapshot()))
+            elif urlsplit(self.path).path == "/api/history":
+                query = parse_qs(urlsplit(self.path).query)
+                self.respond(lambda: room.history(query.get("day", [None])[0]))
+            elif urlsplit(self.path).path == "/api/edition":
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                self.respond(lambda: self.portable_edition(query.get("day", [None])[0]))
             elif self.path == "/api/backups":
                 self.respond(lambda: {"backups": room.backups()})
             else:
                 self.reply({"error": "Page not found."}, status=404)
+
+        def portable_edition(self, day):
+            from .edition import portable
+
+            if day is None:
+                return portable(room.snapshot())
+            edition = room.history(day)
+            return portable({
+                "day": edition["day"],
+                "issue": edition["stories"],
+                "sources": {key: value[0] for key, value in configured_feeds().items()},
+            })
 
         def parse_body(self):
             length = int(self.headers.get("Content-Length", "0"))
@@ -831,14 +1072,12 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                     return room.search(payload)
                 if self.path == "/api/connections":
                     response = room.change_connections(payload)
-                    if payload.get("operation") in ("add", "sync"):
+                    if payload.get("operation") in ("add", "sync", "resume"):
                         activity_changed.set()
                     return response
-                with room.lock:
-                    if "previous" in payload and room.read()["prefs"] != payload["previous"]:
-                        raise Invalid("Settings changed in another window. Reopen settings to review them.")
-                    room.write(prefs=preferences(payload))
-                    return room.snapshot()
+                if self.path == "/api/preferences":
+                    return room.set_preferences(payload, payload.get("previous"))
+                raise Invalid("Page not found.")
 
             if self.path not in (
                 "/api/preview", "/api/refresh", "/api/interest", "/api/action",

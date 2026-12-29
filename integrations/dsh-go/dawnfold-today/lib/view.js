@@ -9,11 +9,11 @@ export function todayView() {
     children: [
       { type: 'text', text: { $: 'data.heading' } },
       { type: 'text', text: { $: 'data.status' }, tone: 'muted' },
-      { type: 'list', items: { $: 'data.rows' } },
       {
         type: 'actions',
         items: [{ label: 'Refresh', action: 'refresh', icon: 'refresh', style: 'plain' }],
       },
+      { type: 'list', items: { $: 'data.rows' } },
     ],
   };
 }

@@ -441,8 +441,13 @@ def _claude_directories(home, root, extra=()):
         for path in paths:
             try:
                 directory = path.resolve() if path.is_dir() else None
-                if directory and directory.parent == parent and directory not in seen:
-                    seen.add(directory)
+                if not directory or directory.parent != parent:
+                    continue
+                # Case-insensitive volumes can resolve two spellings to the same directory.
+                stat = directory.stat()
+                identity = (stat.st_dev, stat.st_ino) if stat.st_ino else directory
+                if identity not in seen:
+                    seen.add(identity)
                     target.append(directory)
             except (OSError, RuntimeError, ValueError) as exc:
                 error = error or exc

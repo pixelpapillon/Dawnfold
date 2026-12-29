@@ -6,6 +6,7 @@
 // The CLI runs on this same host with the fixed argv ["today", "--json"].
 
 import { createRunner, resolveBinary } from './runner.js';
+import { createPortableFileRunner, resolveEditionFile } from './local.js';
 import { createTodayService } from './service.js';
 import { todayView } from './view.js';
 
@@ -16,13 +17,18 @@ export function apply(ctx, options = {}) {
   if (!ctx || typeof ctx.inject !== 'function') return;
   const settings = options && typeof options === 'object' ? options : {};
   const configured = settings.binary !== undefined ? settings.binary : process.env.DAWNFOLD_BIN;
-  const binary = resolveBinary(configured);
+  const editionFile = resolveEditionFile(
+    settings.editionFile !== undefined ? settings.editionFile : process.env.DAWNFOLD_EDITION_FILE,
+  );
+  const binary = editionFile ? '' : resolveBinary(configured);
 
   ctx.inject(['dshGo'], (inner) => {
     const dshGo = inner && inner.dshGo ? inner.dshGo : inner;
     if (!dshGo || typeof dshGo.panel !== 'function') return;
 
-    const runner = createRunner({ binary, exec: settings.exec });
+    const runner = editionFile
+      ? createPortableFileRunner({ file: editionFile, read: settings.readFile })
+      : createRunner({ binary, exec: settings.exec });
     const service = createTodayService({ runner, now: settings.now });
 
     dshGo.panel(PANEL_ID, {

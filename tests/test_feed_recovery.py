@@ -551,7 +551,12 @@ class FeedRecoveryTests(RecoveryCase):
             "status": "ok", "lastSuccess": T0 + 360, "retryAt": 0, "count": 1,
         })
         self.assertEqual(recovered["updated"], T0 + 360)
-        self.assertEqual([story["title"] for story in recovered["issue"]], ["Newer fresh"])
+        self.assertEqual([story["title"] for story in recovered["issue"]], [
+            "Older cached", "Newer fresh",
+        ])
+        record = room.history(DAY_ONE)
+        self.assertEqual(record["publishedAt"], T0)
+        self.assertEqual(record["stories"], recovered["issue"])
 
     def test_disabled_source_pauses_and_re_enable_resumes_pending_retry(self):
         transport = ScriptedTransport({

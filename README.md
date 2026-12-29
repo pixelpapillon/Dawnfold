@@ -18,19 +18,24 @@ daily refreshes and automatic retries. No account or API key is required for rea
    applies it. Close settings to discard it.
 3. Open an original, save a story, or leave a note at the foot of the paper.
 
-Want to use an assistant? [Choose a read-only integration](integrations/README.md).
-Prefer a scheduled file? [Publish to a private folder](deploy/README.md).
+Want to use an assistant? Approve an exact project folder for Codex, Claude Code,
+or OpenCode. Prefer a scheduled file? [Publish to a private folder](deploy/README.md).
 
 ## Daily edition
 
 Each local day gets one edition built from the public feeds you have enabled.
-Cached stories appear first, then Dawnfold refreshes in the background and on
-demand with **Refresh**; **Sources** shows per-source status and retry times. A
-full edition has six stories (fewer when suitable stories are scarce). Opening
-a story marks it read, and stories read on earlier days are left out. Save
-stories for later, or skip one from today's edition and restore it from the
-footer. The story options (···) menu can mark a story read or unread, follow its
-topic, or show less of that topic for 14 days.
+A full edition has six stories, with fewer when suitable stories are scarce.
+Background refreshes can fill empty slots while preserving published positions.
+Use **Refresh** or change your reading preferences to revise today's edition.
+**Past editions** opens stored editions from the last 60 days, including offline.
+Use **Sources** for per-source status and retry times.
+
+Opening a story marks it read. Saving is a stronger recommendation signal and
+skipping reduces its topic's weight. These signals decay over 90 days and work
+without any assistant connection. The story options (···) let you mark a story
+unread, follow its topic, see less of its topic for 14 days, or **Track this
+story**. A later edition can show related coverage with a link back to the
+tracked story when they share a topic and sufficiently specific terms.
 
 The **Search** tab queries the local article archive by title or summary, with
 topic, source, and date filters. The archive grows only from feeds fetched on
@@ -40,21 +45,46 @@ this device; older results can be saved too.
 
 - Follow or mute topics, and set **Exploration** to Off, Light, Medium, or High.
   Exploration reserves up to three slots for stories on adjacent or unfamiliar
-  topics. Up to two places are reserved for world coverage when available.
-  Muting World excludes that coverage. Every pick explains why it was chosen.
+  topics. The default edition also allows up to two World stories, independently
+  of exploration. Muting World excludes that coverage. Every pick explains why
+  it was chosen.
 - Follow up to 12 keywords or phrases under **Settings → Follow specific
-  interests**; muted topics still take precedence.
+  interests**; a keyword match can also trigger exploration around its topic,
+  while muted topics still take precedence.
 - Under **Settings → Connected assistants & projects**, approve an exact folder
   for OpenCode (v2 CLI), Codex (CLI), or Claude Code. Dawnfold checks recent
   activity every three minutes and on **Sync now**, flags projects that may be
   complete so you can confirm or dismiss that, lets you mark projects complete
-  or reopen them, and can use project and recurring topics in the edition.
+  or reopen them. Enable **Use project and recurring topics in Today** to add
+  those signals to recommendations.
   Disconnecting clears that connection's signals. Codex uses only history
   available to the current account. If it reports no recent messages, check that
   the folder and account match, or use the manual import.
 - Paste messages or import a conversation file (Codex JSONL, Claude Code JSONL,
-  OpenCode JSON, DeepSeek Harness `session.v4.jsonl`, generic JSONL, or text;
+  OpenCode JSON, generic JSONL, or text;
   files up to 1 MB) to get topic suggestions.
+
+Recommendation policy is kept in pure functions in
+[`patchcue/selection.py`](patchcue/selection.py), so the edition remains
+deterministic and testable.
+
+## Appearance and sources
+
+- Choose **Receipt**, **Editorial**, **Terminal**, **Quiet**, or **Workspace**
+  under **Settings → Appearance**. Each theme remembers **Full summaries** or
+  **Headlines first**. The Windows and macOS sidebars offer three text sizes.
+- Enable ordinary RSS feeds and public GitHub Releases for OpenCode, Codex, and
+  Claude Code under **Settings → Manage sources**.
+- Pause or resume reading an assistant's project in **Connected assistants &
+  projects**. Pausing keeps the existing summary. Disconnecting deletes the
+  connection and its stored signals.
+
+### Source boundary
+
+The current source boundary is ordinary RSS plus public GitHub Releases. Product
+connections are limited to explicitly approved Codex, Claude Code, and OpenCode
+project folders. See the [architecture contract](docs/architecture.md) for how
+signals, snapshots, and themes interact.
 
 ## Notes and backups
 
@@ -91,6 +121,9 @@ state are left out. Opening an original article or video needs a connection.
 fields as JSON. The same format is available over local `GET /api/edition`,
 the CLI and the read-only `dawnfold_today` MCP tool. Shared editions may
 reveal interests through story selection. Your notes and folder paths stay local.
+Open **Past editions** to download a specific previous edition as JSON.
+The [portable phone reader](platforms/mobile/reader.htm) imports these files,
+keeps the 14 most recent editions in the browser, and opens them offline.
 
 ```sh
 dawnfold today
@@ -100,8 +133,6 @@ python -m patchcue.mcp
 
 The commands above read an existing cache. The last starts a stdio server for
 an MCP host. Use `--news-db FILE` to choose the same file as the reader.
-See the [DSH Go panel](integrations/dsh-go/README.md) for an experimental
-same-host adapter.
 
 ## Install from source
 
@@ -135,6 +166,20 @@ right-click for **Open in browser**, **Reconnect**, and **Exit**. Add
 another port or database, and set `PATCHCUE_PYTHON` to `python.exe` if you use
 a virtual environment or nonstandard Python installation.
 
+### macOS native source preview
+
+The source-built AppKit and WKWebView preview is available on macOS 14 or later
+with Swift 6.4 and Python 3.11 or later. It is not a packaged macOS release.
+Click the paper tab on the right edge to open the reader, drag it vertically to
+reposition it, and press Escape to collapse it.
+
+```sh
+bash platforms/macos/build.sh
+open platforms/macos/build/Dawnfold.app
+```
+
+See the [macOS guide](platforms/macos/README.md) for shortcuts and preview limits.
+
 ### Linux
 
 ```sh
@@ -161,26 +206,28 @@ run the legacy entry point from the repository root with
 `extension` folder as an unpacked extension in Chrome 116 or newer and click
 its toolbar icon; the extension expects port 8765.
 
-These are the only from-source install paths covered here; native macOS and
-mobile apps and packaged releases are not yet available (see the sections
-below). Dawnfold is the new public name of PatchCue. Existing `patchcue`
+Native mobile apps and packaged macOS releases are future work.
+Dawnfold is the new public name of PatchCue. Existing `patchcue`
 imports, SQLite databases, CLI aliases, and `python -m patchcue` continue to
 work.
 
 ## Known limitations
 
 - Editions can have fewer than six stories or be empty. Coverage depends on the
-  enabled built-in feeds: publisher summaries may be missing, and there is no
+  enabled built-in feeds and public GitHub Releases: publisher summaries may be
+  missing, and there is no
   full-article view, custom RSS, or historical backfill.
 - Discovery uses topic rules. Connected folders cover
-  OpenCode, Codex, and Claude Code only; DeepSeek Harness is import-only.
-- Read and skipped history is kept for 45 days, and "show less" lasts 14 days.
-- The offline [phone reader](platforms/mobile/reader.htm) imports portable JSON.
-  Native phone apps, device sync, widgets and a LAN server are future work. Exported
-  HTML is checked in browser emulation at phone sizes, not on physical phones or
-  with screen readers.
+  OpenCode, Codex, and Claude Code only, and require explicit approval.
+- Feedback decays over 90 days. The reader keeps read and skipped history for
+  45 days, and "show less" lasts 14 days.
+- The standalone phone reader and the offline HTML export are checked in
+  Chromium and WebKit at phone sizes. Physical phones and screen readers
+  require separate verification. DshGo can display a same-host CLI edition or an
+  explicitly configured file through the [Dawnfold Today plugin](integrations/dsh-go/dawnfold-today/README.md).
 - Linux checks cover Ubuntu 24.04 in WSL; GNOME and KDE desktop sessions are not
-  yet verified. macOS has no native app.
+  yet verified. The macOS source preview is limited to macOS 14 or later and
+  requires a local Python installation.
 - Windows prerelease installers may prompt for SmartScreen approval. See [the security policy](SECURITY.md) for update signature details.
 
 ## Roadmap
@@ -188,6 +235,9 @@ work.
 See [the release plan](docs/roadmap.md) for the boundaries of each milestone.
 The [Rust grouping experiment](benchmarks/portable-rust/README.md) stays
 outside the reader runtime.
+
+Current appearance supports five themes and independent text size. Planned
+customization covers theme tokens and daily layout choices.
 
 ## Contributing
 
@@ -207,15 +257,15 @@ Browser checks live under `tests/` (`reader.cjs`, `variant-mobile-edition.cjs`).
 
 The earlier developer-briefing CLI (`demo`, `profile`, `brief`, `sources`,
 `capture`, `ack`) still ships. Its original guide is preserved in
-[docs/legacy-cli.md](docs/legacy-cli.md), along with the optional Windows helper
-for launching Claude Code with DeepSeek or OpenCode Go.
+[docs/legacy-cli.md](docs/legacy-cli.md).
 
 ## Documentation
 
 - [Linux launcher](platforms/linux/README.md) ·
   [Offline export and phone reading](docs/mobile-reader.md)
 - [Security and data boundary](SECURITY.md) · [Contributing](CONTRIBUTING.md)
-- [Release plan](docs/roadmap.md) · [Portable edition](deploy/README.md)
+- [Release plan](docs/roadmap.md) · [Architecture contract](docs/architecture.md)
+  · [Portable edition](deploy/README.md)
 
 ## License
 

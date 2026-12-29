@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -47,6 +48,17 @@ internal sealed class DesktopWindow : Form
     private bool expanded;
     private bool loading;
     private bool ready;
+    private readonly System.Windows.Forms.Timer transitionTimer = new() { Interval = 15 };
+    private bool animating;
+    private double revealProgress;
+    private long transitionStarted;
+    private double transitionStart;
+    private const int SpiGetClientAreaAnimation = 0x1042;
+    private const int AnimationDurationMs = 240;
+    private const int WmDisplayChange = 0x007E;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint action, uint parameter, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
 
     public DesktopWindow(LocalNewsService service, bool startOpen)
     {
@@ -109,7 +121,8 @@ internal sealed class DesktopWindow : Form
                 dragStart = null;
             }
         };
-        DpiChanged += (_, _) => BeginInvoke(PositionWindow);
+        transitionTimer.Tick += AdvanceTransition;
+        DpiChanged += (_, _) => BeginInvoke((MethodInvoker)PositionWindow);
     }
 
     protected override void OnLoad(EventArgs e)
@@ -118,6 +131,16 @@ internal sealed class DesktopWindow : Form
         tabTop = screen.WorkingArea.Top + screen.WorkingArea.Height / 3;
         PositionWindow();
         base.OnLoad(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == WmDisplayChange && !IsDisposed)
+        {
+            screen = Screen.FromHandle(Handle);
+            PositionWindow();
+        }
     }
 
     protected override async void OnShown(EventArgs e)
@@ -139,26 +162,40 @@ internal sealed class DesktopWindow : Form
 
     private void PositionWindow()
     {
+        if (IsDisposed) return;
         var work = screen.WorkingArea;
-        var tabWidth = ScaleForScreen(36);
+        var tabWidth = Math.Min(ScaleForScreen(36), work.Width);
         var tabHeight = Math.Min(ScaleForScreen(184), work.Height);
         var panelWidth = Math.Min(ScaleForScreen(364), work.Width);
         var panelHeight = Math.Min(ScaleForScreen(620), (int)(work.Height * 0.8));
         tabTop = Math.Clamp(tabTop, work.Top, work.Bottom - tabHeight);
-        var width = expanded ? panelWidth : tabWidth;
-        var top = expanded ? work.Top + (work.Height - panelHeight) / 2 : tabTop;
-        SetBounds(work.Right - width, top, width, expanded ? panelHeight : tabHeight);
-        pane.Bounds = new Rectangle(0, 0, panelWidth, panelHeight);
-        pane.Visible = expanded;
+        var showPanel = expanded || animating;
+        var width = showPanel ? panelWidth : tabWidth;
+        var top = showPanel ? work.Top + (work.Height - panelHeight) / 2 : tabTop;
+        var offset = animating ? (int)Math.Round((panelWidth - 1) * (1 - revealProgress)) : 0;
+
+        // Move the pane inside a fixed, clipped window so it never appears
+        // on a neighboring display during the slide.
+        using var path = showPanel ? PaperOutline(panelWidth, panelHeight) :
+            ReceiptTab.Outline(new Rectangle(0, 0, tabWidth, tabHeight), ScaleForScreen(3));
+        if (offset > 0)
+        {
+            using var translation = new Matrix();
+            translation.Translate(offset, 0);
+            path.Transform(translation);
+        }
+        var region = new Region(path);
+        region.Intersect(new Rectangle(0, 0, width, showPanel ? panelHeight : tabHeight));
+        Region = region;
+
+        SetBounds(work.Right - width, top, width, showPanel ? panelHeight : tabHeight);
+        pane.Bounds = new Rectangle(offset, 0, panelWidth, panelHeight);
+        pane.Visible = showPanel;
         tab.Bounds = new Rectangle(0, 0, tabWidth, tabHeight);
-        tab.Visible = !expanded;
+        tab.Visible = !showPanel;
         var closeWidth = ScaleForScreen(31);
         closeStatus.Bounds = new Rectangle(panelWidth - closeWidth - ScaleForScreen(13),
             ScaleForScreen(6), closeWidth, ScaleForScreen(35));
-
-        using var path = expanded ? PaperOutline(panelWidth, panelHeight) :
-            ReceiptTab.Outline(tab.Bounds, ScaleForScreen(3));
-        Region = new Region(path);
     }
 
     private GraphicsPath PaperOutline(int width, int height)
@@ -197,21 +234,56 @@ internal sealed class DesktopWindow : Form
 
     private async Task SetExpandedAsync(bool open)
     {
-        expanded = open;
+        if (IsDisposed) return;
+        if (expanded != open)
+        {
+            expanded = open;
+            transitionStart = revealProgress;
+            transitionStarted = Stopwatch.GetTimestamp();
+            if (SystemParametersInfo(SpiGetClientAreaAnimation, 0, out var enabled, 0) && enabled)
+            {
+                animating = true;
+                PositionWindow();
+                transitionTimer.Start();
+            }
+            else
+            {
+                CompleteTransition();
+            }
+        }
+        if (open && !ready && !loading) await LoadReceiptAsync();
+    }
+
+    private void AdvanceTransition(object? sender, EventArgs e)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(transitionStarted).TotalMilliseconds;
+        var progress = Math.Clamp(elapsed / AnimationDurationMs, 0, 1);
+        if (progress == 1)
+        {
+            CompleteTransition();
+            return;
+        }
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        var destination = expanded ? 1 : 0;
+        revealProgress = transitionStart + (destination - transitionStart) * eased;
         PositionWindow();
-        if (open && ready)
-        {
-            web.Focus();
-            web.CoreWebView2?.PostWebMessageAsString("receipt-opened");
-        }
-        else if (open && !loading)
-        {
-            await LoadReceiptAsync();
-        }
-        else if (!open)
-        {
-            tab.Focus();
-        }
+    }
+
+    private void CompleteTransition()
+    {
+        transitionTimer.Stop();
+        revealProgress = expanded ? 1 : 0;
+        animating = false;
+        PositionWindow();
+        if (expanded) FocusReceipt();
+        else tab.Focus();
+    }
+
+    private void FocusReceipt()
+    {
+        if (!ready) return;
+        web.Focus();
+        web.CoreWebView2?.PostWebMessageAsString("receipt-opened");
     }
 
     private async Task LoadReceiptAsync()
@@ -293,10 +365,9 @@ internal sealed class DesktopWindow : Form
             web.Visible = ready;
             status.Visible = !ready;
             closeStatus.Visible = !ready;
-            if (ready && expanded)
+            if (ready && expanded && !animating)
             {
-                web.Focus();
-                browser.PostWebMessageAsString("receipt-opened");
+                FocusReceipt();
             }
             else if (!ready)
             {
@@ -397,6 +468,7 @@ internal sealed class DesktopWindow : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         lifetime.Cancel();
+        transitionTimer.Stop();
         base.OnFormClosing(e);
     }
 
@@ -406,6 +478,7 @@ internal sealed class DesktopWindow : Form
         {
             lifetime.Dispose();
             updateTimer.Dispose();
+            transitionTimer.Dispose();
             updates.Dispose();
             menu.Dispose();
             tip.Dispose();

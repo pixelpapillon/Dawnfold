@@ -118,6 +118,7 @@ room.write(
     note=memo,
     connections=connections,
     activity_summaries=summaries,
+    activity_personalize=True,
     saved={old["id"]: dict(old, savedAt=now)},
 )
 `;
@@ -650,7 +651,10 @@ async function assertAxe(page, label) {
     assert.equal(state.saved.length, 1);
     assert.equal(state.saved[0].title, savedTitle);
     assert.deepEqual(state.prefs.keywords, [privateKeyword]);
-    assert.ok(state.issue.some(item => item.reason === "follow" && item.project === projectLabel));
+    assert.equal(state.activityPersonalize, true);
+    assert.ok(state.issue.some(item => item.reason === "follow"));
+    assert.ok(state.issue.every(item => !Object.hasOwn(item, "project")),
+      "Published snapshots should omit private project labels");
     assert.ok(state.issue.some(item => item.reason === "recurring"));
     assert.ok(state.issue.some(item => item.kind === "video"));
     assert.ok(state.issue.some(item => item.coverage.length > 0));
@@ -660,7 +664,8 @@ async function assertAxe(page, label) {
     assert.equal(await page.locator("#personal-note").inputValue(), memo);
     const reasonTexts = await page.locator(".story .reason")
       .evaluateAll(nodes => nodes.map(node => node.innerText));
-    assert.ok(reasonTexts.some(text => text.includes("Why this story") && text.includes(projectLabel)));
+    assert.ok(reasonTexts.some(text => text.includes("Why this story") && text.includes("You follow")));
+    assert.ok(reasonTexts.every(text => !text.includes(projectLabel)));
     assert.ok(reasonTexts.some(text => text.includes("come up repeatedly") && text.includes("conversations")));
 
     // The live English receipt visual baseline is still present.

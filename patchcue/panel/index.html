@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="receipt">
+<html lang="en" data-theme="receipt" data-style="receipt">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -81,6 +81,14 @@
       <footer class="receipt-footer" id="receipt-footer" hidden>
         <p><a href="/desk" target="_blank" rel="noopener">Open the full-size archive</a></p>
         <button type="button" id="export-edition" class="outline">Download offline summaries</button>
+        <details id="past-editions" hidden>
+          <summary>Past editions</summary>
+          <ul id="past-editions-list" class="connection-list"></ul>
+        </details>
+        <details id="tracked-stories" hidden>
+          <summary>Tracked stories</summary>
+          <ul id="tracked-stories-list" class="connection-list"></ul>
+        </details>
         <details id="skipped-stories" hidden>
           <summary>Skipped stories</summary>
           <ul id="skipped-list" class="connection-list"></ul>
@@ -107,7 +115,7 @@
         <h2 id="preferences-heading">Reading settings</h2>
         <button type="button" id="close-preferences" aria-label="Close settings">×</button>
       </header>
-      <p id="settings-error" role="alert" hidden></p>
+      <div class="settings-scroll" id="settings-content">
       <fieldset class="exploration" id="exploration">
         <legend><label for="explore">Exploration level</label></legend>
         <input type="range" id="explore" min="0" max="3" step="1" value="1" aria-describedby="explore-note">
@@ -117,6 +125,31 @@
           <p id="explore-preview-status" role="status" aria-live="polite" aria-atomic="true"></p>
           <ol id="explore-preview-list" class="explore-preview-list" aria-label="Proposed stories"></ol>
           <p class="explore-preview-note">Preview only. Uses your saved settings with this exploration level; other unsaved changes are not included. Save settings to apply.</p>
+        </div>
+      </fieldset>
+      <fieldset class="desktop-text-size" id="desktop-text-size" hidden>
+        <legend>Text size</legend>
+        <div class="chips" id="font-size-options" aria-label="Text size">
+          <label><input type="radio" name="font-size" value="small"><span>Small</span></label>
+          <label><input type="radio" name="font-size" value="standard" checked><span>Standard</span></label>
+          <label><input type="radio" name="font-size" value="large"><span>Large</span></label>
+        </div>
+      </fieldset>
+      <fieldset id="appearance-settings">
+        <legend>Appearance</legend>
+        <div class="chips" id="appearance-options" aria-label="Appearance">
+          <label><input type="radio" name="appearance" value="receipt"><span>Receipt</span></label>
+          <label><input type="radio" name="appearance" value="editorial"><span>Editorial</span></label>
+          <label><input type="radio" name="appearance" value="terminal"><span>Terminal</span></label>
+          <label><input type="radio" name="appearance" value="quiet"><span>Quiet</span></label>
+          <label><input type="radio" name="appearance" value="workspace"><span>Workspace</span></label>
+        </div>
+      </fieldset>
+      <fieldset id="reading-layout">
+        <legend>Story layout</legend>
+        <div class="chips">
+          <label><input type="radio" name="story-layout" value="full" checked><span>Full summaries</span></label>
+          <label><input type="radio" name="story-layout" value="headlines"><span>Headlines first</span></label>
         </div>
       </fieldset>
       <fieldset><legend>Followed topics</legend><div id="topics" class="chips"></div></fieldset>
@@ -129,9 +162,10 @@
       <div id="reduced-topics" class="chips" hidden></div>
       <details class="settings-section" id="assistant-settings">
         <summary>Connected assistants &amp; projects</summary>
-        <p>Connect an assistant for a specific folder. Dawnfold keeps topic and activity signals on this device.</p>
+        <p id="assistant-note">No assistant is authorized by default. Choose a host and project folder, then connect it before Dawnfold reads that folder’s conversations. Topic extraction happens on this device; conversation text is not kept.</p>
         <div class="connection-fields">
           <label>Assistant <select id="assistant-host">
+            <option value="">Choose an assistant</option>
             <option value="opencode">OpenCode</option><option value="codex">Codex</option>
             <option value="claude">Claude Code</option>
           </select></label>
@@ -144,13 +178,15 @@
         </div>
         <p id="assistant-status" role="status" hidden></p>
         <ul id="assistant-list" class="connection-list"></ul>
-        <label class="connection-opt-in"><input type="checkbox" id="personalize-activity"> Use project and recurring topics in Today</label>
+        <label class="connection-opt-in"><input type="checkbox" id="personalize-activity" aria-describedby="personalize-note personalize-status"> Use project and recurring topics in Today</label>
+        <p id="personalize-note">Off by default. When on, enabled project and recurring-topic signals can shape Today. Pausing a connection stops new reading; its historical interests can still help the daily edition. Disconnecting removes the connection and clears its stored signals.</p>
+        <p id="personalize-status" role="status"></p>
         <p id="recurring-interests" hidden></p>
         <ul id="project-list" class="connection-list" aria-label="Project activity"></ul>
       </details>
       <details class="settings-section">
         <summary>Find topics in a conversation</summary>
-        <p>Dawnfold reads the messages you select on this device. You can review the suggested topics before following them. Your messages are discarded after analysis.</p>
+        <p>Nothing is read until you choose a local file or paste messages. Dawnfold extracts topics on this device; you can review suggested topics before following them, and the messages are discarded after analysis.</p>
         <label for="chat-source">Conversation format</label>
         <select id="chat-source">
           <option value="text">My messages or DeepSeek paste</option>
@@ -185,7 +221,11 @@
         <p id="backup-status" role="status"></p>
         <ul id="backup-list" class="connection-list"></ul>
       </details>
-      <footer class="dialog-footer"><button class="solid" id="apply-settings" type="submit">Save settings</button></footer>
+      </div>
+      <footer class="dialog-footer">
+        <p id="settings-error" role="alert" hidden></p>
+        <button class="solid" id="apply-settings" type="submit">Save settings</button>
+      </footer>
     </form>
   </dialog>
 
@@ -212,9 +252,22 @@
       <p id="options-error" role="alert" hidden></p>
       <div class="option-actions">
         <button type="button" class="outline" id="mark-reading"></button>
+        <button type="button" class="outline" id="track-story" hidden></button>
         <button type="button" class="outline" id="follow-topic"></button>
         <button type="button" class="outline" id="less-topic"></button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="past-edition" aria-labelledby="past-edition-title">
+    <div class="options-body">
+      <header class="dialog-header">
+        <h2 id="past-edition-title">Past edition</h2>
+        <button type="button" id="close-past-edition" aria-label="Close past edition">×</button>
+      </header>
+      <p id="past-edition-status" role="status" hidden></p>
+      <ol id="past-edition-stories"></ol>
+      <a id="past-edition-download" hidden>Download edition as JSON</a>
     </div>
   </dialog>
 
@@ -225,9 +278,13 @@
         <div class="story-body">
           <div class="metadata"><span class="topic"></span><span class="publisher"></span><time></time></div>
           <h3><a class="story-title" target="_blank" rel="noopener noreferrer"></a></h3>
-          <p class="summary"></p>
-          <p class="reason"></p>
-          <details class="coverage" hidden><summary>More coverage</summary><ul></ul></details>
+          <button type="button" class="summary-toggle" aria-expanded="false">Show summary</button>
+          <div class="story-details">
+            <p class="summary"></p>
+            <p class="reason"></p>
+            <p class="followup" hidden>Related to a story you track <a target="_blank" rel="noopener noreferrer"></a></p>
+            <details class="coverage" hidden><summary>More coverage</summary><ul></ul></details>
+          </div>
           <div class="story-actions">
             <a class="original" target="_blank" rel="noopener noreferrer"></a>
             <button type="button" data-action="save">Save</button>

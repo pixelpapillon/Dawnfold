@@ -237,7 +237,7 @@ test('data feeds the panel, taps open only edition links, scope never reaches ar
   assert.equal(updates[0].status, "Loading today's edition...");
   const last = updates.at(-1);
   assert.equal(last.heading, 'Dawnfold Today · Monday, December 28, 2026');
-  assert.equal(last.status, '6 stories');
+  assert.equal(last.status, '6 stories · Cached');
   assert.equal(last.rows.length, 6);
   assert.deepEqual(last.rows[0].action, { id: 'open', args: { index: 0 } });
   const emitted = JSON.stringify(updates);
@@ -280,12 +280,12 @@ test('the Refresh action starts one more fixed-argv run and coalesces while pend
   panel.actions.refresh({}, {});
   panel.actions.refresh({}, {});
   assert.equal(exec.calls.length, 2);
-  assert.equal(updates.at(-1).status, '6 stories · Refreshing...');
+  assert.equal(updates.at(-1).status, '6 stories · Cached · Refreshing...');
 
   exec.calls[1].reply(null, JSON.stringify(makeEdition({ day: '2026-12-29' })), '');
   await flush();
   assert.equal(updates.at(-1).heading, 'Dawnfold Today · Tuesday, December 29, 2026');
-  assert.equal(updates.at(-1).status, '6 stories');
+  assert.equal(updates.at(-1).status, '6 stories · Cached');
   assert.deepEqual(exec.calls[1].args, ['today', '--json']);
 });
 
@@ -304,7 +304,7 @@ test('a missing CLI shows the install message without leaking the exec error', a
 
   assert.equal(
     updates.at(-1).status,
-    'Dawnfold was not found on this host. Install Dawnfold on the same host, or point DAWNFOLD_BIN at its executable.',
+    'Dawnfold was not found on this host. Install Dawnfold on the same host, or point DAWNFOLD_BIN at its executable. Tap Refresh to retry.',
   );
   assert.deepEqual(updates.at(-1).rows, []);
   assert.ok(!JSON.stringify(updates).includes('private'));

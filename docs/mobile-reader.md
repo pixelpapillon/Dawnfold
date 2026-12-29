@@ -1,11 +1,17 @@
 # Phone reading path for the downloaded news edition
 
+Dawnfold offers two phone reading paths. Import a portable JSON file into the
+[standalone phone reader](../platforms/mobile/reader.htm) to keep the 14 most
+recent dates in browser storage. Get a file from the desktop under **Settings →
+Take today's edition with you** or from **Past editions → Download edition as
+JSON**. Opening the reader from a file works without a server. When hosted,
+its manual Refresh reads a same-origin edition file. The [DshGo plugin](../integrations/dsh-go/dawnfold-today/README.md)
+also accepts one explicitly configured portable JSON file on its host.
+
 This document covers the standalone English HTML edition saved by
 **Download offline summaries** (`#export-edition`) through `downloadEdition()`
 in `patchcue/panel/panel.js`. The saved file is a plain local HTML file opened
-in a phone browser. Dawnfold does not add a native iOS or Android app, widget,
-background sync, device delivery, LAN listener, separate stylesheet, script or
-runtime dependency.
+in a phone browser, with the stories and styles already embedded.
 
 The CLI offline renderer page from `patchcue/render.py` is a separate output and
 is not changed or wired into this export by this work. The production export

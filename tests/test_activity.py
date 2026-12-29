@@ -125,6 +125,132 @@ class Activity(unittest.TestCase):
             self.assertEqual(view["connectionHealth"][key]["status"], "empty")
             self.assertIn("society", view["activity"]["recent"])
 
+    def test_paused_connection_is_persisted_without_changing_personalization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = []
+
+            def adapter(directory, now):
+                calls.append(directory)
+                return [("I read about public transit.", now)]
+
+            room = Newsroom(Path(tmp) / "news.sqlite3", adapters={"codex": adapter})
+            room.change_connections({"operation": "add", "host": "codex", "directory": tmp})
+            ident = room.snapshot()["connections"][0]["id"]
+            self.assertFalse(room.snapshot()["activityPersonalize"])
+            room.change_connections({"operation": "personalize", "enabled": False})
+            room.change_connections({"operation": "pause", "id": ident})
+            self.assertEqual(room.snapshot()["pausedConnections"], [ident])
+            room.sync_activity()
+            self.assertEqual(calls, [])
+            self.assertFalse(room.snapshot()["activityPersonalize"])
+
+            room.change_connections({"operation": "resume", "id": ident})
+            room.sync_activity()
+            self.assertEqual(len(calls), 1)
+            self.assertIn("society", room.snapshot()["activity"]["recent"])
+
+            reopened = Newsroom(Path(tmp) / "news.sqlite3", adapters={"codex": adapter})
+            self.assertEqual(reopened.snapshot()["pausedConnections"], [])
+
+    def test_pause_and_resume_discard_an_in_flight_sync_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entered, release = threading.Event(), threading.Event()
+            calls = []
+
+            def adapter(directory, now):
+                calls.append(now)
+                entered.set()
+                self.assertTrue(release.wait(2))
+                return [("I read about public transit.", now)]
+
+            room = Newsroom(Path(tmp) / "news.sqlite3", adapters={"codex": adapter})
+            room.change_connections({"operation": "add", "host": "codex", "directory": tmp})
+            ident = room.snapshot()["connections"][0]["id"]
+            worker = threading.Thread(target=room.sync_activity)
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            room.change_connections({"operation": "pause", "id": ident})
+            room.change_connections({"operation": "resume", "id": ident})
+            release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(len(calls), 1)
+            self.assertNotIn(ident, room.snapshot()["connectionHealth"])
+
+            room.sync_activity()
+            self.assertEqual(len(calls), 2)
+            self.assertIn("society", room.snapshot()["activity"]["recent"])
+
+    def test_pause_in_another_newsroom_discards_an_in_flight_sync_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entered, release = threading.Event(), threading.Event()
+
+            def adapter(directory, now):
+                entered.set()
+                self.assertTrue(release.wait(2))
+                return [("I read about public transit.", now)]
+
+            database = Path(tmp) / "news.sqlite3"
+            existing = Newsroom(database, adapters={"codex": adapter})
+            existing.change_connections({"operation": "add", "host": "codex", "directory": tmp})
+            ident = existing.snapshot()["connections"][0]["id"]
+            new = Newsroom(database, adapters={"codex": adapter})
+            worker = threading.Thread(target=existing.sync_activity)
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            new.change_connections({"operation": "pause", "id": ident})
+            release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertNotIn(ident, existing.snapshot()["connectionHealth"])
+            self.assertEqual(new.snapshot()["pausedConnections"], [ident])
+
+            new.change_connections({"operation": "resume", "id": ident})
+            existing.sync_activity()
+            self.assertIn("society", new.snapshot()["activity"]["recent"])
+
+    def test_repeated_pause_and_resume_do_not_write_or_leave_deleted_epochs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "news.sqlite3"
+            room = Newsroom(database)
+            room.change_connections({"operation": "add", "host": "codex", "directory": tmp})
+            ident = room.snapshot()["connections"][0]["id"]
+            with patch.object(room, "write", wraps=room.write) as write:
+                room.change_connections({"operation": "pause", "id": ident})
+                room.change_connections({"operation": "pause", "id": ident})
+                room.change_connections({"operation": "resume", "id": ident})
+                room.change_connections({"operation": "resume", "id": ident})
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(room.read()["activity_epochs"], {ident: 2})
+
+            room.change_connections({"operation": "remove", "id": ident})
+            self.assertNotIn(ident, room.read()["activity_epochs"])
+
+    def test_disconnect_cleans_pause_state_and_discards_an_in_flight_sync(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entered, release = threading.Event(), threading.Event()
+
+            def adapter(directory, now):
+                entered.set()
+                self.assertTrue(release.wait(2))
+                return [("I read about public transit.", now)]
+
+            room = Newsroom(Path(tmp) / "news.sqlite3", adapters={"codex": adapter})
+            room.change_connections({"operation": "add", "host": "codex", "directory": tmp})
+            ident = room.snapshot()["connections"][0]["id"]
+            worker = threading.Thread(target=room.sync_activity)
+            worker.start()
+            self.assertTrue(entered.wait(2))
+            room.change_connections({"operation": "pause", "id": ident})
+            room.change_connections({"operation": "remove", "id": ident})
+            release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            state = room.snapshot()
+            self.assertEqual(state["pausedConnections"], [])
+            self.assertEqual(state["connections"], [])
+            self.assertNotIn(ident, state["connectionHealth"])
+
     def test_claude_reads_only_human_turns_in_approved_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

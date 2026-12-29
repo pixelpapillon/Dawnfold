@@ -178,7 +178,7 @@ cd integrations/dsh-go/dawnfold-today
 npm test
 ```
 
-`npm test` runs `node --test` on five files and needs only Node; nothing is
+`npm test` runs `node --test` on six files and needs only Node; nothing is
 installed or fetched:
 
 - `portable.test.js`: portable edition v1 parsing, schema refusal, unknown/private
@@ -203,6 +203,15 @@ node "$DSHGO_DEV_ROOT/sdk/plugin-kit/bin/check.mjs" . --load
 
 It is not bundled here (the SDK is not published to npm and vendor trees are not
 part of this repository).
+
+## Optional local portable file
+
+Set `DAWNFOLD_EDITION_FILE` to one explicitly approved portable edition v1
+JSON file. The plugin reads only that file, without scanning directories,
+starting Python, or inferring a history location. This provides a supported
+cached/past-edition path on hosts where the Dawnfold runtime is unavailable.
+The compact mobile view places Refresh above the story list; status text
+distinguishes loading, empty/retry, cached, and stale data.
 
 ## Sources
 

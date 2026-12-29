@@ -12,10 +12,79 @@ let searchError = "", searchFiltersReady = false;
 let connectionChanging = false;
 let selectedStory;
 let initialPreferences;
+let pendingSettingsSave = false;
+let historyRequest = 0;
 let preview = null, previewTimer = 0, previewTicket = 0, previewAbort = null;
 const draftKey = "patchcue.note.draft";
 const previewDelay = 300;
 const assistants = { opencode: "OpenCode", codex: "Codex", claude: "Claude Code" };
+const fontSizeKey = "patchcue.fontSize";
+const appearanceKey = "patchcue.appearance";
+const appearanceValues = ["receipt", "editorial", "terminal", "quiet", "workspace"];
+const layoutKey = "patchcue.storyLayouts";
+const fontSizes = ["small", "standard", "large"];
+const isDesktop = location.pathname === "/desktop";
+if (isDesktop) document.documentElement.setAttribute("data-desktop", "");
+let persistedFontSize = "standard";
+let persistedAppearance = "receipt";
+let persistedLayouts = readLayouts();
+let draftLayouts = {...persistedLayouts};
+
+function applyFontSize(size) {
+  size = fontSizes.includes(size) ? size : "standard";
+  document.documentElement.dataset.fontSize = size;
+  const input = document.querySelector(`input[name="font-size"][value="${size}"]`);
+  if (input) input.checked = true;
+}
+
+function readFontSize() {
+  try { return localStorage.getItem(fontSizeKey) || "standard"; }
+  catch { return "standard"; }
+}
+
+function persistFontSize(size) {
+  try { localStorage.setItem(fontSizeKey, size); } catch { /* Storage may be blocked in an embedded reader. */ }
+}
+
+function validAppearance(value) {
+  return appearanceValues.includes(value) ? value : "receipt";
+}
+
+function applyAppearance(style) {
+  const value = validAppearance(style);
+  document.documentElement.dataset.style = value;
+  const input = document.querySelector(`input[name="appearance"][value="${value}"]`);
+  if (input) input.checked = true;
+  applyStoryLayout(draftLayouts[value]);
+}
+
+function readLayouts() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(layoutKey));
+    return Object.fromEntries(appearanceValues.map(style =>
+      [style, stored?.[style] === "headlines" ? "headlines" : "full"]));
+  } catch { return {}; }
+}
+
+function applyStoryLayout(layout) {
+  const value = layout === "headlines" ? "headlines" : "full";
+  document.documentElement.dataset.layout = value;
+  const input = document.querySelector(`input[name="story-layout"][value="${value}"]`);
+  input.checked = true;
+}
+
+function readAppearance() {
+  try { return validAppearance(localStorage.getItem(appearanceKey)); }
+  catch { return "receipt"; }
+}
+
+function persistAppearance(style) {
+  try { localStorage.setItem(appearanceKey, validAppearance(style)); }
+  catch { /* Storage may be blocked in an embedded reader. */ }
+}
+
+persistedAppearance = readAppearance();
+applyAppearance(persistedAppearance);
 
 async function api(route, data) {
   const options = data === undefined ? {} : {
@@ -190,17 +259,31 @@ function makeStory(item, index) {
   const reason = node.querySelector(".reason");
   reason.hidden = item.reason === "search";
   reason.textContent = ({
-    explore: item.discovery === "adjacent"
-      ? `Why this story · ${topic} is related to ${state.topics[item.via]}.`
-      : `Why this story · Explore ${topic} beyond your followed topics.`,
+    explore: item.discovery === "variety" ? `Why this story · A chance to explore ${topic}.`
+      : item.discovery === "adjacent" && state.topics[item.via]
+        ? `Why this story · ${topic} is related to ${state.topics[item.via]}.`
+        : `Why this story · Explore ${topic} beyond your followed topics.`,
     follow: item.project ? `Why this story · You follow ${topic}, a topic in your recent work on ${item.project}.`
       : `Why this story · You follow ${topic}.`,
     recurring: `Why this story · ${topic} has come up repeatedly in your conversations.`,
-    keyword: `Why this story · Matches “${item.keyword}” in your interests.`,
-    project: `Why this story · ${topic} is among your recent topics in ${item.project}.`,
+    keyword: item.keyword ? `Why this story · Matches “${item.keyword}” in your interests.`
+      : "Why this story · Matched one of your interests.",
+    project: item.project ? `Why this story · ${topic} is among your recent topics in ${item.project}.`
+      : "Why this story · Related to your recent work.",
+    reading: `Why this story · Your reading and bookmarks suggest an interest in ${topic}.`,
     world: "Why this story · World coverage, independent of your interests.",
     edition: `Why this story · Recent coverage in ${topic}.`,
   })[item.reason] || "";
+  const toggle = node.querySelector(".summary-toggle");
+  const details = node.querySelector(".story-details");
+  details.id = `summary-${item.id}`;
+  toggle.setAttribute("aria-controls", details.id);
+  if (item.followup?.url && item.followup?.title) {
+    const note = node.querySelector(".followup");
+    note.hidden = false;
+    note.querySelector("a").href = item.followup.url;
+    note.querySelector("a").textContent = item.followup.title;
+  }
   const original = node.querySelector(".original");
   original.href = item.url;
   original.textContent = item.kind === "video" ? "Watch video ↗" : "Read original ↗";
@@ -215,7 +298,7 @@ function makeStory(item, index) {
   const options = node.querySelector('[data-action="options"]');
   options.disabled = busy || changing;
   options.title = "Story options";
-  if (item.coverage.length) {
+  if (item.coverage?.length) {
     const coverage = node.querySelector(".coverage");
     coverage.hidden = false;
     for (const other of item.coverage) {
@@ -293,6 +376,8 @@ function render() {
       : readCount ? `${readCount} of ${stories.length} read` : count + " total";
   const list = $("stories");
   const expanded = new Set([...list.querySelectorAll("details[open]")].map(node => node.closest(".story").dataset.id));
+  const summaries = new Set([...list.querySelectorAll('.summary-toggle[aria-expanded="true"]')]
+    .map(node => node.closest(".story").dataset.id));
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
   const focusId = focused?.closest(".story")?.dataset.id;
   const focusTarget = focused?.matches(".original, .story-title") ? "." + focused.className
@@ -300,6 +385,7 @@ function render() {
   const nodes = stories.map(makeStory);
   for (const node of nodes) {
     if (expanded.has(node.dataset.id)) node.querySelector("details").open = true;
+    if (summaries.has(node.dataset.id)) setSummary(node.querySelector(".summary-toggle"), true);
   }
   list.replaceChildren(...nodes);
   if (focusId && focusTarget) {
@@ -320,6 +406,7 @@ function render() {
     else showState("No matching stories today", "Try following another topic, increasing exploration, or checking back later.", "Reading settings");
   }
   $("receipt-footer").hidden = isSaved || isSearch;
+  if (!isSaved && !isSearch) renderReadingHistory();
   $("export-edition").disabled = !stories.length || busy;
   $("skipped-stories").hidden = !state.skipped?.length;
   $("skipped-list").replaceChildren();
@@ -371,6 +458,93 @@ function render() {
   $("health-list").replaceChildren(...sourceRows);
   if (preview && $("preferences").open) renderPreview();
 }
+
+function setSummary(button, expanded) {
+  button.setAttribute("aria-expanded", String(expanded));
+  button.textContent = expanded ? "Hide summary" : "Show summary";
+}
+
+function storyLink(story) {
+  const link = document.createElement("a");
+  link.textContent = story.title;
+  try {
+    const url = new URL(story.url);
+    if (["https:", "http:"].includes(url.protocol)) link.href = url.href;
+  } catch { /* Older archived entries may be missing a URL. */ }
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+function renderReadingHistory() {
+  const editions = state.editions || [];
+  const tracked = Array.isArray(state.tracking) ? state.tracking : [];
+  const past = editions.filter(edition => edition.day !== state.day)
+    .sort((a, b) => b.day.localeCompare(a.day));
+  $("past-editions").hidden = !past.length;
+  $("tracked-stories").hidden = !tracked.length;
+  $("past-editions-list").replaceChildren(...past.map(edition => {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.className = "outline";
+    button.type = "button";
+    button.textContent = editionDate.format(new Date(edition.day + "T12:00:00"));
+    button.addEventListener("click", () => showPastEdition(edition.day));
+    row.append(button);
+    return row;
+  }));
+  $("tracked-stories-list").replaceChildren(...tracked.map(story => {
+    const row = document.createElement("li");
+    const label = document.createElement("div");
+    label.append(storyLink(story));
+    const button = document.createElement("button");
+    button.className = "outline";
+    button.type = "button";
+    button.textContent = "Untrack";
+    button.setAttribute("aria-label", `Untrack ${story.title}`);
+    button.addEventListener("click", () => action("untrack", story.id));
+    row.append(label, button);
+    return row;
+  }));
+}
+
+async function showPastEdition(day) {
+  const request = ++historyRequest;
+  const dialog = $("past-edition");
+  const status = $("past-edition-status");
+  const download = $("past-edition-download");
+  download.hidden = true;
+  $("past-edition-title").textContent = editionDate.format(new Date(day + "T12:00:00"));
+  status.hidden = false;
+  status.textContent = "Loading edition…";
+  const list = $("past-edition-stories");
+  list.replaceChildren();
+  dialog.showModal();
+  try {
+    const edition = await api(`history?day=${encodeURIComponent(day)}`);
+    if (!dialog.open || request !== historyRequest || edition.day !== day) return;
+    list.replaceChildren(...edition.stories.map(story => {
+      const row = document.createElement("li");
+      row.append(storyLink(story));
+      if (story.summary) {
+        const summary = document.createElement("p");
+        summary.textContent = story.summary;
+        row.append(summary);
+      }
+      return row;
+    }));
+    status.hidden = true;
+    if (edition.stories.length) {
+      download.href = `/api/edition?day=${encodeURIComponent(day)}`;
+      download.download = `Dawnfold-${day}.json`;
+      download.hidden = false;
+    }
+  } catch (error) {
+    if (dialog.open && request === historyRequest) status.textContent = describeError(error);
+  }
+}
+
+$("close-past-edition").addEventListener("click", () => $("past-edition").close());
 
 function describeError(error) {
   return error.name === "TypeError" || error.name === "TimeoutError"
@@ -470,15 +644,25 @@ function connectionRow(container, title, detail, operation, ident, action) {
   const body = document.createElement("span");
   body.textContent = detail;
   description.append(heading, body);
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "outline";
-  button.textContent = action;
-  button.setAttribute("aria-label", `${action}: ${title}`);
-  button.disabled = connectionChanging;
-  button.addEventListener("click", () => changeConnection({operation, id: ident}));
-  row.append(description, button);
+  const actions = Array.isArray(action) ? action : [{operation, label: action}];
+  for (const item of actions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "outline";
+    button.textContent = item.label;
+    button.setAttribute("aria-label", `${item.label}: ${title}`);
+    button.disabled = connectionChanging;
+    button.addEventListener("click", () => changeConnection({operation: item.operation, id: item.id || ident}));
+    row.append(button);
+  }
+  row.prepend(description);
   container.append(row);
+}
+
+function updateConnectionForm() {
+  const hasHost = Boolean($("assistant-host").value);
+  const hasFolder = Boolean($("assistant-folder").value.trim());
+  $("connect-assistant").disabled = !state?.activity || connectionChanging || !hasHost || !hasFolder;
 }
 
 function renderConnections() {
@@ -486,9 +670,12 @@ function renderConnections() {
   $("assistant-list").replaceChildren();
   $("project-list").replaceChildren();
   const unavailable = !state.activity;
-  $("connect-assistant").disabled = unavailable || connectionChanging;
+  updateConnectionForm();
   $("sync-assistants").disabled = unavailable || connectionChanging || !connections.length;
-  if (!connectionChanging) $("personalize-activity").checked = state.activityPersonalize;
+  if (!connectionChanging) {
+    $("personalize-activity").checked = state.activityPersonalize;
+    $("personalize-status").textContent = `Status: ${state.activityPersonalize ? "On" : "Off"}`;
+  }
   $("personalize-activity").disabled = unavailable || connectionChanging;
   if (unavailable) {
     $("assistant-status").hidden = false;
@@ -497,13 +684,18 @@ function renderConnections() {
   }
   for (const item of connections) {
     const report = state.connectionHealth[item.id];
-    const status = report?.status === "ready" ? "Checked " + fullDate.format(report.checked * 1000)
+    const paused = (state.pausedConnections || []).includes(item.id);
+    const status = paused ? "Reading paused · historical interests remain available for the daily edition"
+      : report?.status === "ready" ? "Checked " + fullDate.format(report.checked * 1000)
       : report?.status === "empty" ? (item.host === "codex"
         ? "No recent messages in this folder for the current Codex account"
         : "No recent messages found in this folder")
       : report?.status === "unavailable" ? "Unavailable · previous signals kept" : "Waiting to sync";
     connectionRow($("assistant-list"), `${assistants[item.host]} · ${item.label}`,
-      `${status} · ${item.root}`, "remove", item.id, "Disconnect");
+      `${status} · ${item.root}`, "remove", item.id, [
+        {operation: paused ? "resume" : "pause", label: paused ? "Resume reading" : "Pause reading"},
+        {operation: "remove", label: "Disconnect"},
+      ]);
   }
   const recurring = state.activity.recurring.map((topic) => state.topics[topic]);
   $("recurring-interests").hidden = !recurring.length;
@@ -542,7 +734,9 @@ async function changeConnection(payload) {
   try {
     state = await api("connections", payload);
     status.textContent = ({add:"Folder connected. Sync started.", remove:"Folder disconnected and its signals cleared.",
-      sync:"Sync requested.", complete:"Project marked complete.", reopen:"Project marked open.",
+      pause:"Reading paused. Historical interests remain available for the daily edition.",
+      resume:"Reading resumed. Sync can continue for this folder.", sync:"Sync requested.",
+      complete:"Project marked complete.", reopen:"Project marked open.",
       personalize:"Edition preference saved."})[payload.operation];
     if (payload.operation === "add") {
       $("assistant-folder").value = "";
@@ -715,7 +909,8 @@ async function action(name, id) {
     if ($("story-options").open) $("story-options").close();
     if (name === "hide") undoId = id;
     if (name === "undo" && id === undoId) undoId = "";
-    message = ({ save: "Story saved.", unsave: "Story removed from Saved.", hide: "Story skipped.",
+    message = ({ save: "Story saved.", unsave: "Story removed from Saved.",
+      track: "Watching for related stories in future editions.", untrack: "Story tracking stopped.", hide: "Story skipped.",
       undo: "Story restored.", read: "Marked as read.", unread: "Marked as unread." })[name];
   } catch (error) {
     message = describeError(error);
@@ -727,8 +922,9 @@ async function action(name, id) {
     changing = false;
     render();
     if (name === "hide" && undoId) $("undo").focus();
-    if (name === "save" || name === "unsave") {
-      const target = document.querySelector(`[data-id="${id}"] [aria-pressed]`);
+    if (["save", "unsave", "track", "untrack"].includes(name)) {
+      const control = name === "track" || name === "untrack" ? '[data-action="options"]' : "[aria-pressed]";
+      const target = document.querySelector(`[data-id="${id}"] ${control}`);
       (target || $("heading")).focus({ preventScroll: true });
     }
     if (name === "undo") (document.querySelector(`[data-id="${id}"] .story-title`) || $("heading")).focus();
@@ -768,6 +964,9 @@ function openStoryOptions(id) {
   $("options-reason").textContent = document.querySelector(`[data-id="${id}"] .reason`).textContent;
   $("options-reason").hidden = !$("options-reason").textContent;
   $("mark-reading").textContent = state.opened?.includes(id) ? "Mark unread" : "Mark read";
+  $("track-story").hidden = !Array.isArray(state.tracking);
+  $("track-story").textContent = state.tracking?.some(story => story.id === id)
+    ? "Stop tracking" : "Track this story";
   $("follow-topic").hidden = !topic || state.prefs.topics.includes(selectedStory.topic);
   $("follow-topic").textContent = `Follow ${topic}`;
   $("less-topic").hidden = !topic;
@@ -778,6 +977,10 @@ function openStoryOptions(id) {
 $("close-options").addEventListener("click", () => $("story-options").close());
 $("mark-reading").addEventListener("click", () => {
   action(state.opened?.includes(selectedStory.id) ? "unread" : "read", selectedStory.id);
+});
+$("track-story").addEventListener("click", () => {
+  const id = selectedStory.id;
+  action(state.tracking?.some(story => story.id === id) ? "untrack" : "track", id);
 });
 for (const id of ["follow-topic", "less-topic"]) {
   $(id).addEventListener("click", () => {
@@ -807,8 +1010,38 @@ $("connect-assistant").addEventListener("click", () => changeConnection({operati
 $("sync-assistants").addEventListener("click", () => changeConnection({operation:"sync"}));
 $("personalize-activity").addEventListener("change", (event) =>
   changeConnection({operation:"personalize", enabled:event.target.checked}));
-$("close-preferences").addEventListener("click", () => $("preferences").close());
-$("preferences").addEventListener("close", () => { clearChat(); resetPreview(); });
+$("assistant-host").addEventListener("change", updateConnectionForm);
+$("assistant-folder").addEventListener("input", updateConnectionForm);
+$("close-preferences").addEventListener("click", () => {
+  if (!pendingSettingsSave) $("preferences").close();
+});
+$("preferences").addEventListener("cancel", event => {
+  if (pendingSettingsSave) event.preventDefault();
+});
+$("preferences").addEventListener("close", () => {
+  clearChat();
+  resetPreview();
+  if (isDesktop) applyFontSize(persistedFontSize);
+  draftLayouts = {...persistedLayouts};
+  applyAppearance(persistedAppearance);
+});
+if (isDesktop) {
+  $("desktop-text-size").hidden = false;
+  persistedFontSize = readFontSize();
+  applyFontSize(persistedFontSize);
+  for (const input of document.querySelectorAll('input[name="font-size"]')) {
+    input.addEventListener("change", () => applyFontSize(input.value));
+  }
+}
+for (const input of document.querySelectorAll('input[name="appearance"]')) {
+  input.addEventListener("change", () => applyAppearance(input.value));
+}
+for (const input of document.querySelectorAll('input[name="story-layout"]')) {
+  input.addEventListener("change", () => {
+    draftLayouts[document.documentElement.dataset.style] = input.value;
+    applyStoryLayout(input.value);
+  });
+}
 $("refresh").addEventListener("click", () => load(true, true));
 $("undo").addEventListener("click", () => action("undo", undoId));
 $("personal-note").addEventListener("input", () => {
@@ -852,7 +1085,7 @@ $("empty-action").addEventListener("click", () => {
   else load(true, true);
 });
 function recordOpening(event) {
-  const link = event.target.closest(".story-title, .original, .coverage a");
+  const link = event.target.closest(".story-title, .original");
   if (!link) return;
   const id = link.closest(".story").dataset.id;
   if (state.opened?.includes(id)) return;
@@ -868,6 +1101,11 @@ $("stories").addEventListener("auxclick", event => {
   if (event.button === 1) recordOpening(event);
 });
 $("stories").addEventListener("click", (event) => {
+  const summary = event.target.closest(".summary-toggle");
+  if (summary) {
+    setSummary(summary, summary.getAttribute("aria-expanded") !== "true");
+    return;
+  }
   recordOpening(event);
   const button = event.target.closest("button[data-action]");
   if (!button) return;
@@ -1035,12 +1273,29 @@ $("settings-form").addEventListener("submit", async (event) => {
     $("keywords").reportValidity();
     return;
   }
-  const saved = await savePreferences({
-    topics: selected("topics"), muted: selected("muted"), sources: selected("sources"),
-    explore: Number($("explore").value),
-    keywords,
-  });
+  pendingSettingsSave = true;
+  $("settings-content").inert = true;
+  let saved;
+  try {
+    saved = await savePreferences({
+      topics: selected("topics"), muted: selected("muted"), sources: selected("sources"),
+      explore: Number($("explore").value),
+      keywords,
+    });
+  } finally {
+    pendingSettingsSave = false;
+    $("settings-content").inert = false;
+  }
   if (saved) {
+    if (isDesktop) {
+      persistedFontSize = document.documentElement.dataset.fontSize || "standard";
+      persistFontSize(persistedFontSize);
+    }
+    persistedAppearance = validAppearance(document.documentElement.dataset.style);
+    persistAppearance(persistedAppearance);
+    persistedLayouts = {...draftLayouts};
+    try { localStorage.setItem(layoutKey, JSON.stringify(persistedLayouts)); }
+    catch { /* Storage may be blocked in an embedded reader. */ }
     $("preferences").close();
     message = "Reading settings saved.";
     undoId = "";
@@ -1098,17 +1353,13 @@ async function checkDay() {
       renderConnections();
     }
     if (next.refreshing) load();
-    else if (["issue", "opened", "saved", "note", "skipped", "health", "prefs"].some(
+    else if (["issue", "opened", "saved", "note", "skipped", "health", "prefs", "tracking", "editions"].some(
       key => JSON.stringify(next[key]) !== JSON.stringify(previous[key])
     )) render();
   }
 }
-const desktopHost = location.pathname === "/desktop" ? window.chrome?.webview : null;
-if (location.pathname === "/desktop") {
-  document.documentElement.setAttribute("data-desktop", "");
-}
+const desktopHost = isDesktop ? window.chrome?.webview : null;
 if (desktopHost) {
-  let entrance;
   const collapse = () => desktopHost.postMessage("collapse");
   $("desktop-collapse").hidden = false;
   $("desktop-collapse").addEventListener("click", collapse);
@@ -1118,13 +1369,6 @@ if (desktopHost) {
   desktopHost.addEventListener("message", (event) => {
     if (event.data !== "receipt-opened") return;
     $("main").focus({ preventScroll: true });
-    entrance?.cancel();
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      entrance = document.querySelector(".receipt").animate(
-        [{ transform: "translateX(6px)", opacity: 0.72 }, { transform: "translateX(0)", opacity: 1 }],
-        { duration: 420, easing: "cubic-bezier(.22,.65,.27,1)" },
-      );
-    }
     checkDay();
   });
 }

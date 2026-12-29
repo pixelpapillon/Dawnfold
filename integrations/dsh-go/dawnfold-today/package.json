@@ -1,6 +1,6 @@
 {
   "name": "dsh-go-plugin-dawnfold-today",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "DSH Go native plugin: a Today panel that shows the same-host Dawnfold portable edition v1 from `dawnfold today --json`.",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test test/portable.test.js test/runner.test.js test/service.test.js test/plugin.test.js test/spawn.test.js"
+    "test": "node --test test/portable.test.js test/runner.test.js test/service.test.js test/plugin.test.js test/spawn.test.js test/local.test.js"
   },
   "dsh": {
     "bundle": {

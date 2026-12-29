@@ -56,6 +56,19 @@ class WorldSlots(unittest.TestCase):
         with self.assertRaises(TypeError):
             select_issue(stories, settings, set(), NOW, None, (), (), 2)
 
+    def test_initial_edition_reserves_discovery_without_any_interest_history(self):
+        candidates = [
+            story(1, "world", source="bbc"), story(2, "world", source="dw"),
+            story(3, "science"), story(4, "technology"),
+            story(5, "culture"), story(6, "climate"), story(7, "society"),
+        ]
+        for level in (0, 1, 2, 3):
+            issue = select_issue(candidates, prefs(explore=level), set(), NOW, world_slots=2)
+            self.assertEqual(len(issue), 6)
+            self.assertEqual(reasons(issue).count("world"), 2)
+            self.assertEqual(reasons(issue).count("explore"), level)
+            self.assertEqual(len({s["id"] for s in issue}), 6)
+
     def test_two_world_seats_prefer_recent_distinct_publishers(self):
         stories = [story(n, "science", at=NOW - n, source="quanta") for n in range(1, 9)]
         stories += [

@@ -22,3 +22,43 @@ jobs:
       - run: python evaluate.py
       - run: python -m pip install .
       - run: patchcue demo --json
+
+  windows-dotnet:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build Windows desktop
+        run: dotnet build desktop/PatchCue.Desktop.csproj --configuration Release
+      - name: Run synthetic updater policy tests
+        shell: pwsh
+        run: ./tests/windows/test_update_policy.ps1 -Dotnet dotnet
+
+  dsh-go-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22.19.x"
+      - run: npm test
+        working-directory: integrations/dsh-go/dawnfold-today
+
+  portable-reader:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22.19.x"
+      - run: npm install --no-save --no-package-lock playwright-core@1.66.1
+      - run: npx playwright-core install --with-deps chromium webkit
+      - run: node tests/reader-mobile.cjs

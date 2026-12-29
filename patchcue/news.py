@@ -1,8 +1,6 @@
 """Public feeds, local topic suggestions and newspaper selection."""
 
 import hashlib
-import io
-import json
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -12,7 +10,8 @@ from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .core import DAY, Invalid
+from . import selection
+from .core import Invalid
 from .dsh import user_messages
 from .inputs import turns
 from .retry import is_transient
@@ -43,31 +42,27 @@ FEEDS = {
     "ieee": ("IEEE Spectrum", "https://spectrum.ieee.org/feeds/feed.rss", "technology", "article"),
     "ted": ("TED-Ed", "https://www.youtube.com/feeds/videos.xml?channel_id=UCsooa4yRKGN_zEE8iknghZA",
             "science", "video"),
+    # Optional examples: unlike DEFAULT_FEEDS, these are never enabled by
+    # default or written into an existing user configuration.
+    "github-codex": ("GitHub Releases · OpenAI Codex", "https://github.com/openai/codex/releases.atom",
+                    "technology", "article"),
+    "github-claude-code": ("GitHub Releases · Claude Code", "https://github.com/anthropics/claude-code/releases.atom",
+                           "technology", "article"),
+    "github-opencode": ("GitHub Releases · OpenCode", "https://github.com/anomalyco/opencode/releases.atom",
+                        "technology", "article"),
 }
-DEFAULT_FEEDS = [key for key in FEEDS if key != "ted"]
-TOPIC_NEIGHBORS = {
-    "world": ("economy", "society"),
-    "economy": ("world", "technology", "society"),
-    "technology": ("science", "economy"),
-    "science": ("technology", "climate"),
-    "climate": ("science", "society"),
-    "culture": ("society",),
-    "society": ("world", "economy", "climate", "culture"),
-}
+_PUBLIC_FEEDS = FEEDS.copy()
+DEFAULT_FEEDS = [key for key in FEEDS if key not in {"ted", "github-codex",
+                                                      "github-claude-code", "github-opencode"}]
+TOPIC_NEIGHBORS = selection.TOPIC_NEIGHBORS
 ARCHIVED_SOURCES = {
     "rfi": "Radio France Internationale", "chinanews": "China News Service", "reporter": "The Reporter",
     "initium": "Initium Media", "nyt": "The New York Times", "pansci": "PanSci",
     "sspai": "SSPAI", "solidot": "Solidot", "gcores": "Gcores",
 }
-EXPLORATION = (0, 1, 2, 3)
-ISSUE_SIZE = 6
-WORLD_SLOTS = 2
-HEADLINE_EQUIVALENTS = {
-    "川普": "特朗普", "美國": "美国", "美对": "美国对", "發動": "发动",
-    "攻擊": "打击", "攻击": "打击", "稱": "称", "宣佈": "宣布",
-    "特朗普称": "特朗普", "發現": "发现",
-    "臺灣": "台湾", "台灣": "台湾", "國會": "国会", "總統": "总统", "對": "对",
-}
+EXPLORATION = selection.EXPLORATION
+ISSUE_SIZE = selection.ISSUE_SIZE
+WORLD_SLOTS = selection.WORLD_SLOTS
 TOPIC_PATTERNS = {
     key: re.compile("|".join(
         r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])"
@@ -76,6 +71,11 @@ TOPIC_PATTERNS = {
     ), re.I)
     for key, (_, terms) in TOPICS.items()
 }
+
+
+def configured_feeds(environ=None):
+    """Return the public feed metadata (the argument is kept for compatibility)."""
+    return _PUBLIC_FEEDS.copy()
 
 
 def identify(text):
@@ -151,10 +151,22 @@ def parse_date(value):
     return int(date.replace(tzinfo=date.tzinfo or UTC).timestamp())
 
 
+def github_release_url(key, url):
+    """Keep only release links for the repository subscribed by ``key``."""
+    if not key.startswith("github-"):
+        return url
+    feed = urlsplit(FEEDS[key][1])
+    repo = feed.path.removesuffix("/releases.atom")
+    parsed = urlsplit(url)
+    if parsed.hostname != "github.com" or not parsed.path.startswith(f"{repo}/releases/tag/"):
+        return ""
+    return url
+
+
 def parse_feed(key, xml):
     if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", xml, re.I):
         raise Invalid("Feed contains an unsupported entity declaration.")
-    _, _, default_topic, kind = FEEDS[key]
+    _, _, default_topic, kind = _PUBLIC_FEEDS[key]
     root = ET.fromstring(xml)
     layout = root.tag.rsplit("}", 1)[-1].lower()
     if layout not in ("rss", "rdf", "feed"):
@@ -165,13 +177,17 @@ def parse_feed(key, xml):
             break
         try:
             title = plain(first_text(node, "title"), 160)
+            if key.startswith("github-"):
+                project = FEEDS[key][0].split(" · ", 1)[-1]
+                if title and project.casefold() not in title.casefold():
+                    title = plain(f"{project}: {title}", 160)
             link = next((child.get("href") for child in children(node, ("link",))
                          if child.get("href") and child.get("rel", "alternate") == "alternate"), "")
-            url = canonical(link or first_text(node, "link"))
+            url = github_release_url(key, canonical(link or first_text(node, "link")))
             if not title or not url:
                 continue
             published = parse_date(first_text(node, "pubDate", "published", "date", "updated"))
-            description = first_text(node, "description", "summary", "encoded")
+            description = first_text(node, "description", "summary", "encoded", "content")
             if not description and kind == "video":
                 description = next((child.text or "" for child in node.iter()
                                     if child.tag.endswith("}description")), "")
@@ -219,10 +235,13 @@ class FeedFailure:
 
 
 def collect(keys, loader=fetch):
+    feeds = configured_feeds()
+    keys = [key for key in keys if key in feeds]
+
     def load(key):
         try:
-            return key, parse_feed(key, loader(FEEDS[key][1]))
-        except (ValueError, OSError, ET.ParseError, HTTPException) as error:
+            return key, parse_feed(key, loader(feeds[key][1]))
+        except (Invalid, ValueError, OSError, ET.ParseError, HTTPException) as error:
             return key, FeedFailure(error)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -230,173 +249,28 @@ def collect(keys, loader=fetch):
 
 
 def comparable_title(title):
-    text = unicodedata.normalize("NFKC", title).lower()
-    for original, equivalent in HEADLINE_EQUIVALENTS.items():
-        text = text.replace(original, equivalent)
-    return re.sub(r"[^\w]", "", text)
+    return selection.comparable_title(title)
 
 
 def title_pairs(text):
-    return {text[i:i + 2] for i in range(len(text) - 1)}
+    return selection.title_pairs(text)
 
 
 def group_stories(stories):
-    groups = []
-    seen = set()
-    # Assign each title bigram a bit shared by all stories in this grouping.
-    positions = {}
-    for story in stories:
-        if story["id"] in seen:
-            continue
-        seen.add(story["id"])
-        title = comparable_title(story["title"])
-        pairs = title_pairs(title)
-        signature = 0
-        for pair in pairs:
-            signature |= 1 << positions.setdefault(pair, len(positions))
-        pair_count = len(pairs)
-        for primary, main_title, other_signature, other_count, coverage in groups:
-            if abs(primary["at"] - story["at"]) > 2 * DAY:
-                continue
-            shorter, longer = (title, main_title) if len(title) <= len(main_title) else (main_title, title)
-            related = len(shorter) >= 12 and shorter in longer
-            if not related and pair_count >= 7:
-                overlap = (signature & other_signature).bit_count()
-                union = pair_count + other_count - overlap
-                related = overlap >= 0.58 * union
-            if related:
-                if publisher(primary) != publisher(story) and len(coverage) < 2:
-                    coverage.append({k: story[k] for k in ("url", "source", "title")})
-                break
-        else:
-            groups.append((story, title, signature, pair_count, []))
-    return [dict(story, coverage=coverage) for story, _, _, _, coverage in groups]
+    return selection.group_stories(stories, feeds=configured_feeds())
+
 
 def publisher(story):
-    return FEEDS[story["source"]][0].split(" · ", 1)[0]
+    return selection.publisher(story, configured_feeds())
 
 
 def select_issue(stories, prefs, hidden, now, *, context=None, less=(), previously_read=(),
-                 world_slots=0):
-    following, mute = set(prefs["topics"]), set(prefs["muted"])
-    context = context or {}
-    recurring = set(context.get("recurring", ())) - mute
-    projects = {topic: label for topic, label in context.get("recent", {}).items() if topic not in mute}
-    focus = list(dict.fromkeys([*prefs["topics"], *sorted(recurring), *projects]))
-    keywords = []
-    for term in prefs.get("keywords", ()):
-        pattern = re.escape(term)
-        if term.isascii():
-            pattern = r"(?<![a-zA-Z0-9])" + pattern + r"(?![a-zA-Z0-9])"
-        keywords.append((term, re.compile(pattern, re.I)))
-    candidates = group_stories(sorted(
-        (story for story in stories
-         if -300 <= now - story["at"] <= 7 * DAY and not mute.intersection(story["topics"])
-         and story["id"] not in hidden and story["id"] not in previously_read),
-        key=lambda s: (-s["at"], s["id"]),
-    ))
-    regular, adjacent, outside, repeat_interest, recent_work, matches_keywords = [], [], [], [], [], []
-    for story in candidates:
-        matches = [topic for topic in prefs["topics"] if topic in story["topics"]]
-        keyword = next((term for term, pattern in keywords
-                        if pattern.search(story["title"]) or pattern.search(story["summary"])), None)
-        project_topic = next((topic for topic in story["topics"] if topic in projects), None)
-        recurring_topic = next((topic for topic in story["topics"] if topic in recurring), None)
-        if keyword:
-            matches_keywords.append(dict(story, topic=(matches or story["topics"])[0],
-                                         reason="keyword", keyword=keyword))
-        elif matches:
-            article = dict(story, topic=matches[0], reason="follow")
-            if matches[0] in projects:
-                article["project"] = projects[matches[0]]
-            regular.append(article)
-        elif recurring_topic:
-            repeat_interest.append(dict(story, topic=recurring_topic, reason="recurring"))
-        elif project_topic:
-            recent_work.append(dict(story, topic=project_topic, reason="project", project=projects[project_topic]))
-        elif focus:
-            bridge = next(
-                ((followed, topic) for followed in focus for topic in story["topics"]
-                 if topic in TOPIC_NEIGHBORS[followed]), None,
-            )
-            if bridge:
-                followed, topic = bridge
-                adjacent.append(dict(story, topic=topic, reason="explore",
-                                     discovery="adjacent", via=followed))
-            else:
-                outside.append(dict(story, topic=story["topics"][0], reason="explore",
-                                    discovery="outside"))
-        else:
-            regular.append(dict(story, topic=story["topics"][0], reason="edition"))
-
-    chosen, publishers, topics = [], {}, {}
-
-    def take(pool, limit, *, preserve_world=False):
-        for _ in range(min(limit, len(pool), ISSUE_SIZE - len(chosen))):
-            options = pool
-            if preserve_world:
-                options = [s for s in pool if "world" not in s["topics"]] or pool
-            item = max(options, key=lambda s: (
-                s["at"] / DAY - topics.get(s["topic"], 0) * 1.5
-                - (3 if s["topic"] in less or (s["reason"] == "world"
-                       and any(t in less for t in s["topics"])) else 0)
-                - publishers.get(publisher(s), 0) * 1.15 + bool(s["summary"]) * 0.2,
-                s["id"],
-            ))
-            pool.remove(item)
-            chosen.append(item)
-            name = publisher(item)
-            publishers[name] = publishers.get(name, 0) + 1
-            topics[item["topic"]] = topics.get(item["topic"], 0) + 1
-
-    # The lead belongs to an explicit interest. World coverage has a separate
-    # budget from discovery. A multi-topic event can occupy only one seat.
-    worlds = [dict(s, topic="world", reason="world") for s in candidates
-              if world_slots and "world" in s["topics"]]
-    preserve = 0 < len(worlds) <= world_slots
-    take(matches_keywords, 1, preserve_world=preserve)
-    if world_slots and not chosen and following:
-        take(regular, 1, preserve_world=preserve)
-    if worlds:
-        if chosen:
-            worlds = [s for s in worlds if s["id"] != chosen[0]["id"]]
-        adjacent = [s for s in adjacent if "world" not in s["topics"]]
-        outside = [s for s in outside if "world" not in s["topics"]]
-    discovered = min(EXPLORATION[prefs["explore"]], len(adjacent) + len(outside))
-    if worlds:
-        start = len(chosen)
-        take(worlds, min(world_slots, ISSUE_SIZE - start - discovered))
-        chosen[start:] = sorted(chosen[start:], key=lambda item: (-item["at"], item["id"]))
-        reserved = {item["id"] for item in chosen[start:]}
-        for pool in (matches_keywords, regular, repeat_interest, recent_work):
-            pool[:] = [s for s in pool if s["id"] not in reserved]
-    available = ISSUE_SIZE - discovered - len(chosen)
-    contextual = [pool for pool in (recent_work, repeat_interest) if pool]
-    if following and regular and not any(s["reason"] == "follow" for s in chosen):
-        contextual = contextual[:max(0, available - 1)]
-    contextual = contextual[:available]
-    take(regular, available - len(contextual))
-    for pool in contextual:
-        take(pool, 1)
-    regular_count = len(chosen)
-    for slot in range(discovered):
-        primary, alternate = (outside, adjacent) if slot == 1 else (adjacent, outside)
-        take(primary or alternate, 1)
-    exploration = chosen[regular_count:]
-    if not following and focus:
-        editorial = [dict(story, reason="edition") for story in adjacent + outside]
-        take(editorial, ISSUE_SIZE - len(chosen))
-        remaining = [dict(story, reason="edition") for story in recent_work + repeat_interest]
-        take(remaining, ISSUE_SIZE - len(chosen))
-    take(matches_keywords, ISSUE_SIZE - len(chosen))
-    if worlds and len(chosen) < ISSUE_SIZE:
-        used = {item["id"] for item in chosen}
-        take([dict(s, reason="edition") for s in worlds if s["id"] not in used],
-             ISSUE_SIZE - len(chosen))
-    issue = chosen[:regular_count] + chosen[regular_count + len(exploration):]
-    for position, story in zip((2, 4, 5), exploration):
-        issue.insert(position, story)
-    return issue
+                 world_slots=0, affinity=None, followups=None):
+    return selection.select_issue(
+        stories, prefs, hidden, now, context=context, less=less,
+        previously_read=previously_read, world_slots=world_slots, feeds=configured_feeds(),
+        affinity=affinity, followups=followups,
+    )
 
 
 def import_text(payload):
