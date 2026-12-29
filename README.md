@@ -11,7 +11,9 @@ follow.
 
 Install Python 3.11 or later. From the checkout run `python -m patchcue sidebar`
 and open [your newspaper](http://127.0.0.1:8765/). Leave the process running for
-daily refreshes and automatic retries. No account or API key is required for reading.
+daily refreshes and automatic retries. The standard edition needs no account or API key.
+For Python installed from python.org on macOS, complete the certificate setup if
+the CLI cannot verify HTTPS feeds.
 
 1. Open **Settings**. Follow a few topics or enter a phrase in your own words.
 2. Move the exploration slider to compare a proposed lineup with today’s. Saving
@@ -86,6 +88,16 @@ connections are limited to explicitly approved Codex, Claude Code, and OpenCode
 project folders. See the [architecture contract](docs/architecture.md) for how
 signals, snapshots, and themes interact.
 
+## Optional reading model
+
+**Settings → Reading model** supports Ollama on this device, OpenAI API and
+Anthropic API, with English or Simplified Chinese output. Test the connection
+with a sample, save the profile, then open **AI reading brief** in a story's
+options. When using a cloud model, the confirmation button identifies the
+provider that will receive the story's public headline and publisher summary.
+Session API keys and model output stay out of the database and portable exports.
+See the [reading model guide](docs/model-integration.md) for setup and model scope.
+
 ## Notes and backups
 
 The **Personal note** at the bottom of the receipt holds up to 4,000 characters
@@ -100,8 +112,9 @@ and saves a copy of your current data.
 
 Dawnfold is local-first and needs no account. The reading service listens only
 on 127.0.0.1. It checks the Host header and requires the local origin and JSON for writes.
-There is no telemetry, cloud sync, or model request in the news runtime; the
-service contacts only the public feeds whose sources you enable. Notes,
+Dawnfold has no telemetry or cloud sync. It contacts enabled public feeds for
+reading updates. The optional reading model makes a request only when a reader
+tests the model or explicitly generates a brief. Notes,
 keywords, project folders, assistant signals, reading state, and recommendation
 reasons stay in the local database (the legacy `PatchCue` data folder and schema
 are preserved; use `--news-db FILE` for another file). Imported conversations

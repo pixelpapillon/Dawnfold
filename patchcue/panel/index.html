@@ -9,6 +9,7 @@
   <title>Dawnfold — A personal newspaper</title>
   <link rel="stylesheet" href="/layout.css">
   <link rel="stylesheet" href="/receipt.css">
+  <script src="/model-panel.js" defer></script>
   <script src="/panel.js" defer></script>
 </head>
 <body>
@@ -209,6 +210,10 @@
         <summary>Manage sources</summary>
         <div id="sources" class="sources-list"></div>
       </details>
+      <div class="settings-section" id="reading-model-settings" hidden>
+        <button type="button" id="open-reading-model" class="outline">Reading model…</button>
+        <p id="reading-model-current"></p>
+      </div>
       <details class="settings-section">
         <summary>Take today’s edition with you</summary>
         <p>Save the stories and links for another reader. Your notes, interests and conversation history stay here.</p>
@@ -251,11 +256,74 @@
       <p id="options-reason"></p>
       <p id="options-error" role="alert" hidden></p>
       <div class="option-actions">
+        <button type="button" class="outline" id="open-story-brief" hidden>AI reading brief…</button>
         <button type="button" class="outline" id="mark-reading"></button>
         <button type="button" class="outline" id="track-story" hidden></button>
         <button type="button" class="outline" id="follow-topic"></button>
         <button type="button" class="outline" id="less-topic"></button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="reading-model-dialog" aria-labelledby="reading-model-title">
+    <form id="reading-model-form" class="model-dialog-form">
+      <header class="dialog-header">
+        <h2 id="reading-model-title">Reading model</h2>
+        <button type="button" id="close-reading-model" aria-label="Close model settings">×</button>
+      </header>
+      <div class="model-fields">
+        <div class="connection-fields">
+          <label>Provider
+            <select id="reading-provider">
+              <option value="off">Off</option>
+              <option value="ollama">Ollama on this device</option>
+              <option value="openai">OpenAI API</option>
+              <option value="anthropic">Anthropic API</option>
+            </select>
+          </label>
+          <p id="reading-provider-note"></p>
+          <label id="reading-model-field" hidden>Model ID
+            <input id="reading-model-id" type="text" maxlength="128" autocapitalize="off" spellcheck="false">
+          </label>
+          <label id="reading-language-field" hidden>Brief language
+            <select id="reading-model-language">
+              <option value="en">English</option>
+              <option value="zh">简体中文</option>
+            </select>
+          </label>
+          <label id="reading-key-field" hidden>API key for this session
+            <input id="reading-model-key" type="password" maxlength="512" autocomplete="off" spellcheck="false"
+                   aria-describedby="reading-key-note">
+          </label>
+          <p id="reading-key-note" hidden></p>
+          <label class="connection-opt-in" id="reading-forget-field" hidden>
+            <input id="reading-forget-key" type="checkbox"> Forget the current session key on save
+          </label>
+        </div>
+      </div>
+      <footer class="dialog-footer">
+        <p id="reading-model-status" role="status" aria-live="polite" hidden></p>
+        <button type="button" id="test-reading-model" class="outline">Test model</button>
+        <button type="submit" id="save-reading-model" class="solid">Save model</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="story-brief-dialog" aria-labelledby="story-brief-heading">
+    <div class="options-body">
+      <header class="dialog-header">
+        <h2 id="story-brief-heading">AI reading brief</h2>
+        <button type="button" id="close-story-brief" aria-label="Close reading brief">×</button>
+      </header>
+      <p id="story-brief-title" class="brief-story-title"></p>
+      <p id="story-brief-scope"></p>
+      <button type="button" id="generate-story-brief" class="outline"></button>
+      <p id="story-brief-status" role="status" aria-live="polite" hidden></p>
+      <section id="story-brief-result" class="brief-result" aria-labelledby="story-brief-result-title" hidden>
+        <h3 id="story-brief-result-title">Based on the publisher’s summary</h3>
+        <p id="story-brief-text"></p>
+        <p id="story-brief-provider"></p>
+      </section>
     </div>
   </dialog>
 

@@ -1,7 +1,7 @@
 # Dawnfold local architecture
 
 Dawnfold runs on a loopback service with standard-library Python and SQLite. It
-needs no account, cloud sync, or model. The macOS reader uses an AppKit panel
+needs no account, cloud sync, or model for the standard edition. The macOS reader uses an AppKit panel
 with WKWebView and shares its reader code with the Windows and browser hosts.
 
 ## Data flow
@@ -46,6 +46,13 @@ changes to reading preferences can revise today's layout. Save, Read, and Track
 leave the stored layout intact. Skip and Undo skip filter today's view.
 The feed cache and new or revised layout are written in one transaction.
 `GET /api/history?day=YYYY-MM-DD` serves 60 days of retained layouts.
+
+## Optional model layer
+
+The [reading model](model-integration.md) handles connection tests and
+on-demand briefs. It has a provider adapter, session-scoped credentials and
+strictly bounded article input. It is outside the source collector, selector
+and snapshots.
 
 ## Presentation
 

@@ -30,7 +30,7 @@ dialog form { padding: 16px; min-width: 0; }
 dialog h2 { margin: 0; }
 fieldset { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
-.chips label { cursor: pointer; display: inline-flex; align-items: center; }
+.chips label { position: relative; cursor: pointer; display: inline-flex; align-items: center; }
 .chips input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .sources-list { display: grid; gap: 5px; margin-top: 10px; }
 .sources-list label { min-height: 31px; display: flex; align-items: center; gap: 8px; }

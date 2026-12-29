@@ -13,7 +13,7 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import activity, backup, connectors, library, reading
+from . import activity, backup, connectors, library, model_settings, reading
 from .core import DAY, Invalid
 from .news import (
     ARCHIVED_SOURCES,
@@ -39,6 +39,7 @@ ASSETS = {
     "/desk.js": ("desk.js", "text/javascript"),
     "/desk.css": ("desk.css", "text/css"),
     "/panel.js": ("panel.js", "text/javascript"),
+    "/model-panel.js": ("model-panel.js", "text/javascript"),
     "/layout.css": ("layout.css", "text/css"),
     "/receipt.css": ("receipt.css", "text/css"),
     "/receipt-paper.webp": ("receipt-paper.webp", "image/webp"),
@@ -267,6 +268,8 @@ class Newsroom:
         self.refresh_lock = threading.Lock()
         self.adapters = connectors.ADAPTERS if adapters is None else adapters
         self.activity_lock = threading.Lock()
+        self.model_slot = threading.BoundedSemaphore(1)
+        self.model_key = None
         self.refresh_changed = threading.Event()
         self.refresh_after_restore = False
         with self.lock:
@@ -509,6 +512,7 @@ class Newsroom:
             except BaseException:
                 self._rollback_restore(safety, previous_indexed)
                 raise
+            self.model_key = None
             self.refresh_after_restore = True
             self.refresh_changed.set()
             return result
@@ -526,6 +530,90 @@ class Newsroom:
     def snapshot(self):
         with self.lock:
             return self._snapshot()
+
+    def _model_credential(self, provider):
+        if provider not in model_settings.KEY_ENV:
+            return None, "none"
+        if self.model_key is not None and self.model_key[0] == provider:
+            return self.model_key[1], "session"
+        key = os.environ.get(model_settings.KEY_ENV[provider])
+        if key:
+            try:
+                return model_settings.key_value(key), "environment"
+            except Invalid:
+                pass
+        return None, "missing"
+
+    def model_configuration(self):
+        with self.lock:
+            profile = model_settings.saved_preferences(self.read())
+            return {**profile, "credential": self._model_credential(profile["provider"])[1]}
+
+    def _run_model(self, profile, key, messages, *, max_tokens):
+        from .model_gateway import complete
+
+        if profile["provider"] == "off":
+            raise Invalid("Choose a provider in Reading model first.")
+        if profile["provider"] in model_settings.KEY_ENV and not key:
+            raise Invalid("Enter an API key or set the Dawnfold environment variable for this provider.")
+        if not self.model_slot.acquire(blocking=False):
+            raise Invalid("A model request is already running. Try again when it finishes.")
+        try:
+            return complete(profile, key, messages, max_tokens=max_tokens)
+        finally:
+            self.model_slot.release()
+
+    def change_model(self, payload):
+        operation = payload.get("operation")
+        if operation not in ("test", "save"):
+            raise Invalid("Choose how to update the reading model.")
+        profile = model_settings.preferences(payload.get("profile"))
+        provider = profile["provider"]
+        key_input = payload.get("key")
+        if key_input is not None and provider not in model_settings.KEY_ENV:
+            raise Invalid("This model provider does not use an API key.")
+        key = model_settings.key_value(key_input) if key_input is not None else None
+        with self.lock:
+            current = model_settings.saved_preferences(self.read())
+            if operation == "save":
+                if payload.get("previous") != current:
+                    raise Invalid("The reading model changed in another window. Reopen this panel.")
+                if profile != current:
+                    self.write(model_preferences=profile)
+                if key:
+                    self.model_key = (provider, key)
+                elif provider != current["provider"] or payload.get("forgetKey") is True:
+                    self.model_key = None
+                return self.model_configuration()
+            if key is None:
+                key, _ = self._model_credential(provider)
+        self._run_model(profile, key, model_settings.test_messages(), max_tokens=128)
+        return {"connected": True}
+
+    def story_brief(self, payload):
+        ident = payload.get("id")
+        if not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{24}", ident):
+            raise Invalid("Choose an article from your Dawnfold reader.")
+        with self.lock:
+            state = self.read()
+            profile = model_settings.saved_preferences(state)
+            if payload.get("profile") != profile:
+                raise Invalid("The reading model changed. Reopen this story's options and try again.")
+            if profile["provider"] in model_settings.KEY_ENV and payload.get("allowCloud") is not True:
+                raise Invalid("Confirm sending the headline and publisher summary before generating.")
+            key, _ = self._model_credential(profile["provider"])
+            story = state["saved"].get(ident)
+            if story is None:
+                story = next((row for row in self._snapshot(state=state)["issue"]
+                              if row["id"] == ident), None)
+            if story is None:
+                with closing(sqlite3.connect(self.path)) as conn:
+                    story = library.get(conn, ident)
+            if not story:
+                raise Invalid("This story is no longer available on this device.")
+            messages = model_settings.briefing_messages(story, profile["language"])
+        brief = self._run_model(profile, key, messages, max_tokens=400)
+        return {"brief": brief, "provider": profile["provider"], "model": profile["model"]}
 
     def adopt_cached_edition(self):
         """Publish today's cache once when upgrading from a pre-snapshot reader."""
@@ -681,6 +769,7 @@ class Newsroom:
             "connectionHealth": state.get("activity_health", {}),
             "activity": work,
             "activityPersonalize": personalize,
+            "readingModel": model_settings.saved_preferences(state),
             "opened": list(opened),
             "less": less,
             "skipped": skipped(hidden) if skipped else [],
@@ -999,6 +1088,8 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 self.reply(response)
             elif self.path == "/api/issue":
                 self.respond(room.snapshot)
+            elif self.path == "/api/model":
+                self.respond(room.model_configuration)
             elif urlsplit(self.path).path == "/api/history":
                 query = parse_qs(urlsplit(self.path).query)
                 self.respond(lambda: room.history(query.get("day", [None])[0]))
@@ -1060,6 +1151,10 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                     return {"suggestions": import_text(payload)}
                 if self.path == "/api/action":
                     return room.action(payload)
+                if self.path == "/api/model":
+                    return room.change_model(payload)
+                if self.path == "/api/story-brief":
+                    return room.story_brief(payload)
                 if self.path == "/api/note":
                     return room.save_note(payload.get("text"), payload.get("previous"))
                 if self.path == "/api/feedback":
@@ -1083,6 +1178,7 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 "/api/preview", "/api/refresh", "/api/interest", "/api/action",
                 "/api/preferences", "/api/note", "/api/search", "/api/connections",
                 "/api/feedback", "/api/backups", "/api/restore",
+                "/api/model", "/api/story-brief",
             ):
                 self.reply({"error": "Page not found."}, status=404)
             else:

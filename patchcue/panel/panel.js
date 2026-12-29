@@ -86,11 +86,11 @@ function persistAppearance(style) {
 persistedAppearance = readAppearance();
 applyAppearance(persistedAppearance);
 
-async function api(route, data) {
+async function api(route, data, timeout = 28000) {
   const options = data === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
   };
-  const response = await fetch("/api/" + route, { ...options, signal: AbortSignal.timeout(28000) });
+  const response = await fetch("/api/" + route, { ...options, signal: AbortSignal.timeout(timeout) });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || "Couldn't connect to Dawnfold.");
   return payload;
@@ -796,6 +796,7 @@ function openSettings() {
   $("suggestion-note").hidden = true;
   $("assistant-status").hidden = true;
   renderConnections();
+  readingModel.showSettingSummary();
   $("preferences").showModal();
   if ($("backup-settings").open) loadBackups();
 }
@@ -971,6 +972,7 @@ function openStoryOptions(id) {
   $("follow-topic").textContent = `Follow ${topic}`;
   $("less-topic").hidden = !topic;
   $("less-topic").textContent = state.less?.[selectedStory.topic] ? "Restore topic" : "Show less for 14 days";
+  readingModel.showStoryAction(selectedStory);
   $("story-options").showModal();
 }
 
@@ -1374,4 +1376,9 @@ if (desktopHost) {
 }
 document.addEventListener("visibilitychange", checkDay);
 setInterval(checkDay, 60000);
+const readingModel = wireReadingModel({
+  api, describeError,
+  getProfile: () => state?.readingModel,
+  setProfile: (profile) => { state.readingModel = profile; },
+});
 load();
