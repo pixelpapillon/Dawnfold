@@ -45,8 +45,32 @@ final class Receipt: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if message.frameInfo.isMainFrame, message.frameInfo.request.url == address,
-           message.body as? String == "collapse" { collapse?() }
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url == address,
+              view.url == address else { return }
+        switch message.body as? String {
+        case "collapse": collapse?()
+        case "choose-project": chooseProject()
+        default: break
+        }
+    }
+
+    private func chooseProject() {
+        guard let window = view.window, window.isVisible, window.attachedSheet == nil else { return }
+        let dialog = NSOpenPanel()
+        dialog.canChooseFiles = false
+        dialog.canChooseDirectories = true
+        dialog.allowsMultipleSelection = false
+        dialog.canCreateDirectories = false
+        dialog.prompt = "Choose"
+        dialog.message = "Select one project folder. Connect it in Dawnfold to use its topics."
+        dialog.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let folder = dialog.url, let self, self.view.url == self.address else { return }
+            self.view.callAsyncJavaScript("""
+                window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+                    data: {type: 'project-folder', path: path}
+                }))
+                """, arguments: ["path": folder.path], in: nil, in: .page, completionHandler: nil)
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

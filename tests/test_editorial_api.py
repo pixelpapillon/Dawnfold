@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 import unittest
+from contextlib import closing
 from datetime import date
 from http.client import HTTPConnection
 from pathlib import Path
@@ -155,7 +156,7 @@ class EditorialApi(unittest.TestCase):
         self.assertEqual(body["reviews"], editorial.validate(self.raw_model, sources))
         self.assertEqual([item["id"] for item in Newsroom(self.path).snapshot()["issue"]],
                          [item["id"] for item in self.issue])
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn:
             stored = conn.execute(
                 "SELECT summary FROM news_library WHERE id = ?",
                 (self.issue[5]["id"],),

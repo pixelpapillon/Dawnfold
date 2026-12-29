@@ -14,26 +14,28 @@ Click the little paper tab to unfold today's edition. Read six stories over coff
 
 <p align="center"><sub>A sample edition in the macOS sidebar, shown in Receipt and Editorial.</sub></p>
 
-## Read your first edition
+## Install on Mac
 
-Try the browser reader from a checkout with **Python 3.11+**. The reader uses the Python standard library. You can start with the built-in feeds and skip account setup.
+[**Download Dawnfold for Apple Silicon**](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.5.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) · [Release notes and checksum](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.5.0-mac.1)
+
+On macOS 14 or later, open the disk image, drag **Dawnfold** into **Applications**, then open it. The app includes Python. This preview uses a local signature. If macOS blocks the download, use the local build below.
+
+### Installing with an AI assistant
+
+Ask your assistant to **install Dawnfold on this Mac and walk me through the choices**. The assistant can follow these steps directly.
+
+1. Check for Apple Silicon, macOS 14+ and Apple's command line tools. If Dawnfold is already installed, open it and ask before replacing anything.
+2. On a new installation, run the commands below. The installer verifies the bundled runtime, builds the app in a temporary directory, installs it in the user's Applications folder and opens it.
+3. Ask **“Would you like to connect Codex, Claude Code or OpenCode? Which project folder?”** Leave it off by default. Only connect the exact folder the reader selects. Ask separately whether those topics should shape Today.
+4. Ask **“Would you like to configure a reading model now, or start with the daily paper?”** Offer Ollama or a supported API. Let the reader enter any API key in the app. Do not request a key in chat or reuse an assistant's credentials.
 
 ```sh
-git clone https://github.com/pixelpapillon/Dawnfold.git
+git clone --depth 1 --branch v0.5.0-mac.1 https://github.com/pixelpapillon/Dawnfold.git
 cd Dawnfold
-python3 -m patchcue sidebar
+bash platforms/macos/install.sh
 ```
 
-Open [today's paper](http://127.0.0.1:8765/) and keep the terminal running while you read. On Windows, use `py -3` in place of `python3`.
-
-| Where you read | How to start |
-| --- | --- |
-| **macOS** | [Build the AppKit sidebar](platforms/macos/README.md) with macOS 14+, Swift 6.4 and Python 3.11+. Run `bash platforms/macos/build.sh`, then `open platforms/macos/build/Dawnfold.app`. |
-| **Windows** | [Download the x64 test build](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.4.0) or run `dotnet run --project desktop` with the .NET 10 SDK, WebView2 and Python 3.11+. |
-| **Linux** | Run `python3 platforms/linux/patchcue-news` to open the local browser reader. [Launcher guide](platforms/linux/README.md) |
-| **Phone** | Export the edition as JSON and open it in the [offline phone reader](docs/mobile-reader.md). |
-
-For edition review and DeepSeek, build from **main**.
+**Read today's paper** starts with public feeds and local reading feedback. You can make both choices later in Settings. [Mac installation guide](platforms/macos/README.md) · [Assistant instructions](AGENTS.md)
 
 ## What goes into the paper?
 
@@ -70,7 +72,7 @@ Cloud requests need your confirmation. Dawnfold sends public headlines and summa
 
 The local Python service collects RSS and Atom feeds, groups overlapping coverage and stores articles in SQLite. The [selector](patchcue/selection.py) uses your preferences and local signals to put together a daily edition. Background refreshes can fill a gap without moving the stories you've already seen. The [editorial pass](patchcue/editorial.py) runs on the published edition when you ask for it.
 
-The Mac and Windows sidebars share the same reader in WKWebView and WebView2. The browser, command line and phone export all use that edition. [Architecture](docs/architecture.md) · [Security and data handling](SECURITY.md)
+The Mac sidebar uses AppKit and WKWebView. The browser, command line and phone export all use that edition. [Architecture](docs/architecture.md) · [Security and data handling](SECURITY.md)
 
 ## Take it with you
 
@@ -85,6 +87,10 @@ python3 -m patchcue.mcp
 ```
 
 [Scheduled editions](deploy/README.md) · [Earlier PatchCue commands](docs/legacy-cli.md)
+
+## Other ways to read
+
+For a browser session, run `python3 -m patchcue sidebar` with Python 3.11+ and open [the local reader](http://127.0.0.1:8765/). Earlier desktop previews are available for [Windows](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.4.0) and [Linux](platforms/linux/README.md).
 
 ## Development
 

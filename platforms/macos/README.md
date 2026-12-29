@@ -1,39 +1,31 @@
 # Dawnfold for macOS
 
-The AppKit edge tab opens the shared Windows desktop reader at `/desktop`
-in a native WKWebView. The Mac host adapts the collapse and reopen events.
-Both desktop versions use the same HTML, CSS, JavaScript and paper texture.
+The Mac sidebar is an AppKit panel with a WKWebView reader. Click the tab at the right edge to unfold the paper. Drag the tab to move it. The menu bar coffee cup also toggles the panel.
 
-## Build and run
+## Install the preview
 
-Use macOS 14 or later, the Swift 6.4 command-line tools and Python 3.11 or later.
-From the repository root:
+[Download the Apple Silicon disk image](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.5.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) for macOS 14+. Drag Dawnfold into Applications and open it. The preview includes a private Python 3.13 runtime. It uses ad-hoc signing and has no Apple notarization ticket. If your Mac declines to open it, build locally.
+
+## Install from the checkout
+
+On an Apple Silicon Mac with macOS 14+ and the Swift 6.4 command line tools, run this from the repository root.
 
 ```sh
-bash platforms/macos/build.sh
-open platforms/macos/build/Dawnfold.app
+bash platforms/macos/install.sh
 ```
 
-The build creates a locally signed app for the current architecture. It includes
-the Python source, paper texture and icon. The interpreter is installed separately.
-The app checks the local Dawnfold service on port 8765 and starts its own service
-when the port is free. It looks for Python in `DAWNFOLD_PYTHON`, Homebrew,
-`/usr/local/bin` and `/usr/bin`, in that order. The default database is
-`~/.local/share/PatchCue/news.sqlite3`. Quit stops the service only if the app
-started it.
+The installer downloads a pinned [Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) archive and checks its SHA-256 before extracting it. It builds and verifies the bundle, installs it in `~/Applications` and opens the paper. It refuses to replace an app in either Applications folder. If tools are missing, install them with `xcode-select --install` first.
 
-## Reading
+To build without installing, run `bash platforms/macos/build.sh --bundle`. To use an existing Python 3.11+ interpreter, omit `--bundle`. The source build looks for `DAWNFOLD_PYTHON`, Homebrew, `/usr/local/bin` and `/usr/bin` in that order.
 
-- Click the paper tab on the right edge to read. Drag it vertically to move it.
-  Right-click for browser access, reconnect and quit.
-- Click the arrow or press Esc to collapse the reader. Esc closes an open
-  dialog first. The menu bar coffee cup also toggles the reader.
-- Pass `--open` at launch to start expanded. Opening a publisher link uses the
-  system browser. Downloads use the macOS save dialog.
+## First launch
 
-## Preview scope
+- **Read today's paper** uses public feeds. Press Esc to close a dialog or fold the paper away.
+- **Choose an assistant** opens a project picker. Choose Codex, Claude Code or OpenCode and one folder. Selecting a folder fills in the path. **Connect folder** starts reading that project's activity. **Use project and recurring topics in Today** is a separate switch.
+- **Set up a model** opens the optional [reading model settings](../../docs/model-integration.md). Choose local Ollama or a cloud API. Pasted keys last for the current service session.
 
-The app currently requires an installed Python interpreter and uses local ad-hoc
-signing. It is a source build, with no bundled interpreter, notarized installer
-or update channel. Test display changes, VoiceOver and keyboard navigation on
-the intended Mac before distribution.
+Right-click the tab for browser access, reconnect and quit. The app uses the same local database as the CLI at `~/.local/share/PatchCue/news.sqlite3`. It starts its own loopback service when port 8765 is free and stops only the service it started.
+
+## Package a build
+
+Run `bash platforms/macos/package.sh` to build the disk image and checksum in `platforms/macos/build/`. The default signature is ad-hoc. For distribution, supply a valid Developer ID Application identity through `DAWNFOLD_SIGN_IDENTITY`, then complete [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and validate the final image. Recompute the checksum after stapling.

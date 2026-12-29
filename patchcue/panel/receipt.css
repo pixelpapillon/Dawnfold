@@ -631,7 +631,7 @@ dialog { scroll-padding-block: 12px; }
   padding: 14px 16px 18px;
 }
 #reading-model-settings p { margin: 7px 0 0; overflow-wrap: anywhere; }
-#reading-model-dialog, #edition-review { max-height: none; overflow: hidden; }
+#reading-model-dialog, #edition-review, #welcome-dialog { max-height: none; overflow: hidden; }
 .model-dialog-form {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -780,3 +780,10 @@ dialog { scroll-padding-block: 12px; }
 #review-stories summary { cursor: pointer; color: var(--accent); }
 #review-stories blockquote { margin: 6px 0 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 #review-stories a { color: var(--accent); }
+
+#welcome-dialog .model-fields { padding-block: 14px; }
+#welcome-dialog section { border-top: 1px dashed var(--line); padding-top: 12px; margin-top: 14px; }
+#welcome-dialog h3 { font-size: 1.05em; margin: 0 0 4px; }
+#welcome-dialog section button { margin-top: 10px; width: 100%; }
+#welcome-dialog .solid { width: 100%; }
+#choose-project { justify-self: start; }

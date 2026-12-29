@@ -57,7 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             hide()
             return nil
         }
-        if CommandLine.arguments.contains("--open") {
+        let firstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunched")
+        UserDefaults.standard.set(true, forKey: "hasLaunched")
+        if firstLaunch || CommandLine.arguments.contains("--open") {
             show()
         } else {
             showTab()

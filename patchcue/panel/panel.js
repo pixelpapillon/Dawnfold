@@ -621,6 +621,7 @@ async function load(force = false, read = false) {
     busy = false;
     render();
     if (view === "search" && !searchParameters) findArticles();
+    showWelcome();
   }
 }
 
@@ -761,6 +762,20 @@ async function changeConnection(payload) {
     renderConnections();
     render();
   }
+}
+
+const welcomeKey = "patchcue.macWelcome";
+let welcomeShown = false;
+
+function showWelcome() {
+  if (welcomeShown || !state || busy || !document.documentElement.hasAttribute("data-macos")) return;
+  if (state.connections?.length || state.readingModel?.provider !== "off" ||
+      state.saved?.length || state.opened?.length || document.querySelector("dialog[open]")) return;
+  welcomeShown = true;
+  try {
+    if (localStorage.getItem(welcomeKey)) return;
+  } catch { /* A private web view can still show the welcome once per page. */ }
+  $("welcome-dialog").showModal();
 }
 
 function openSettings() {
@@ -1008,6 +1023,23 @@ $("search-form").addEventListener("submit", (event) => {
 });
 $("search-more").addEventListener("click", () => findArticles(true));
 $("settings").addEventListener("click", openSettings);
+const welcome = $("welcome-dialog");
+welcome.addEventListener("close", () => {
+  try { localStorage.setItem(welcomeKey, "seen"); } catch { /* Storage unavailable. */ }
+});
+$("welcome-close").addEventListener("click", () => welcome.close());
+$("welcome-read").addEventListener("click", () => welcome.close());
+$("welcome-model").addEventListener("click", () => {
+  welcome.close();
+  $("open-reading-model").click();
+});
+$("welcome-project").addEventListener("click", () => {
+  welcome.close();
+  $("assistant-settings").open = true;
+  openSettings();
+  $("assistant-host").focus();
+  $("assistant-settings").scrollIntoView({block: "start"});
+});
 $("connect-assistant").addEventListener("click", () => changeConnection({operation:"add",
   host:$("assistant-host").value, directory:$("assistant-folder").value, label:$("assistant-label").value}));
 $("sync-assistants").addEventListener("click", () => changeConnection({operation:"sync"}));
@@ -1367,7 +1399,11 @@ async function checkDay() {
 const desktopHost = isDesktop ? window.chrome?.webview : null;
 if (desktopHost) {
   // Establish a focus target before the collapsed Mac panel becomes key.
-  if (document.documentElement.hasAttribute("data-macos")) $("main").focus({ preventScroll: true });
+  if (document.documentElement.hasAttribute("data-macos")) {
+    $("main").focus({ preventScroll: true });
+    $("choose-project").hidden = false;
+    $("choose-project").addEventListener("click", () => desktopHost.postMessage("choose-project"));
+  }
   const collapse = () => desktopHost.postMessage("collapse");
   $("desktop-collapse").hidden = false;
   $("desktop-collapse").addEventListener("click", collapse);
@@ -1375,6 +1411,13 @@ if (desktopHost) {
     if (event.key === "Escape" && !document.querySelector("dialog[open]")) collapse();
   });
   desktopHost.addEventListener("message", (event) => {
+    if (event.data?.type === "project-folder" && typeof event.data.path === "string" &&
+        $("preferences").open && $("assistant-settings").open) {
+      $("assistant-folder").value = event.data.path;
+      updateConnectionForm();
+      $("assistant-folder").focus();
+      return;
+    }
     if (event.data !== "receipt-opened") return;
     $("main").focus({ preventScroll: true });
     checkDay();

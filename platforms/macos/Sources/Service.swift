@@ -51,7 +51,8 @@ final class Service {
     private func start() throws {
         guard child?.isRunning != true else { return }
         let files = FileManager.default
-        let candidates = [ProcessInfo.processInfo.environment["DAWNFOLD_PYTHON"],
+        let runtime = Bundle.main.resourceURL?.appendingPathComponent("python/bin/python3").path
+        let candidates = [runtime, ProcessInfo.processInfo.environment["DAWNFOLD_PYTHON"],
                           "/opt/homebrew/bin/python3", "/usr/local/bin/python3",
                           "/usr/bin/python3"].compactMap { $0 }
         guard let python = candidates.first(where: { files.isExecutableFile(atPath: $0) }) else {
@@ -60,9 +61,13 @@ final class Service {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.currentDirectoryURL = Bundle.main.resourceURL
-        process.arguments = ["-B", "-s", "-m", "patchcue", "sidebar"]
+        process.arguments = ["-B", "-E", "-s", "-m", "patchcue", "sidebar"]
         var env = ProcessInfo.processInfo.environment
         if env["SSL_CERT_FILE"] == nil { env["SSL_CERT_FILE"] = "/etc/ssl/cert.pem" }
+        let home = files.homeDirectoryForCurrentUser.path
+        let paths = [home + "/.local/bin", home + "/.opencode/bin", "/opt/homebrew/bin",
+                     "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"]
+        env["PATH"] = paths.joined(separator: ":")
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
