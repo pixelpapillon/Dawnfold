@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Dawnfold",
+  "version": "0.3.0",
+  "description": "Dawnfold — A personal newspaper. Read your daily receipt in the browser side panel.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel"],
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Open Dawnfold" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; frame-src http://127.0.0.1:8765"
+  }
+}

@@ -1,0 +1,62 @@
+# Only public repositories. A live run fetches ALL of them, regardless of activity.
+[projects.vite]
+repo = "vitejs/vite"
+npm = "vite"
+tag = "v"
+related = ["vitest"]
+
+[projects.vitest]
+repo = "vitest-dev/vitest"
+npm = "vitest"
+tag = "v"
+related = ["vite"]
+
+[projects.playwright]
+repo = "microsoft/playwright"
+npm = "playwright"
+tag = "v"
+
+[projects.nextjs]
+repo = "vercel/next.js"
+npm = "next"
+tag = "v"
+aliases = ["next.js"]
+
+[projects.codex]
+repo = "openai/codex"
+tag = "rust-v"
+
+[projects.claude-code]
+repo = "anthropics/claude-code"
+tag = "v"
+aliases = ["claude code"]
+
+[projects.opencode]
+repo = "anomalyco/opencode"
+tag = "v"
+aliases = ["open code"]
+
+# IDs are also matched. Keep labels short and public.
+[features]
+SSR = ["server-side rendering", "server side rendering", "服务端渲染", "服务端渲染失败"]
+HMR = ["hot module replacement", "hot reload", "热更新", "热重载"]
+WebKit = ["safari"]
+Chromium = ["chrome"]
+Firefox = ["火狐"]
+MCP = ["model context protocol"]
+ESM = ["esm modules"]
+CSS = ["stylesheet", "样式表"]
+RSC = ["server components", "服务端组件"]
+hydration = ["水合", "注水"]
+sourcemap = ["sourcemaps", "source map", "source maps", "源码映射"]
+timeout = ["timeouts", "timed out", "超时"]
+retry = ["retries", "重试"]
+cache = ["caching", "缓存"]
+sandbox = ["沙箱"]
+hooks = ["hook", "钩子"]
+plugins = ["plugin", "插件"]
+streaming = ["流式", "streaming response"]
+proxy = ["代理服务器", "反向代理"]
+worker = ["workers", "web worker"]
+trace = ["tracing", "trace viewer", "追踪"]
+router = ["routing", "路由"]

@@ -1,0 +1,15 @@
+[projects.vite]
+repo = "vitejs/vite"
+npm = "vite"
+tag = "v"
+related = ["vitest"]
+
+[projects.vitest]
+repo = "vitest-dev/vitest"
+npm = "vitest"
+tag = "v"
+
+[features]
+SSR = ["服务端渲染", "server-side rendering"]
+HMR = ["热更新", "hot reload"]
+cache = ["缓存", "caching"]

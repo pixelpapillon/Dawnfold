@@ -1,0 +1,2 @@
+{"timestamp":"2026-06-11T14:00:00Z","type":"event_msg","payload":{"type":"user_message","message":"Vite 的 SSR 渲染偶发失败，帮我整理最小复现。"}}
+{"timestamp":"2026-06-11T14:05:00Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Next.js router"}]}}

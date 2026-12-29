@@ -1,0 +1,9 @@
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: #151d29; color: #f8f1e4; font: 14px/1.65 system-ui, sans-serif; }
+main { padding: 25px; }
+h1 { font-size: 23px; }
+.tagline { margin: -8px 0 16px; color: #c9d6bc; font-size: 13px; letter-spacing: .02em; }
+code { display: block; color: #c9d6bc; overflow-wrap: anywhere; }
+button { margin-top: 15px; padding: 6px 10px; color: inherit; background: #303f51; border: 1px solid #97a69d; cursor: pointer; }
+iframe { display: block; border: 0; width: 100%; height: 100%; }

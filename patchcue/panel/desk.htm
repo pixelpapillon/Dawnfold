@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-theme="desk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Dawnfold Desk: browse the archive, saved stories and search. A personal newspaper.">
+  <title>Dawnfold Desk · A personal newspaper</title>
+  <link rel="stylesheet" href="/desk.css">
+  <script src="/desk.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to stories</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-name">Dawnfold</span>
+        <span class="brand-tagline">A personal newspaper</span>
+      </a>
+      <nav class="views" aria-label="Desk views">
+        <button type="button" class="view-tab" id="tab-archive" data-view="archive" aria-current="page" disabled>Archive</button>
+        <button type="button" class="view-tab" id="tab-saved" data-view="saved" disabled>Saved<span class="count" id="saved-count"></span></button>
+        <button type="button" class="view-tab" id="tab-search" data-view="search" disabled>Search</button>
+      </nav>
+      <a class="paper-link" href="/">Daily paper ↗</a>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div class="desk-heading">
+      <p class="eyebrow">Desk <span aria-hidden="true">·</span> <span id="edition-date">Today</span></p>
+      <h1 id="view-title" tabindex="-1">Archive</h1>
+      <p class="view-description" id="view-description">Every story kept in the local archive, newest first.</p>
+    </div>
+
+    <div class="workspace" id="workspace" data-selection="none">
+      <section class="list-pane" aria-labelledby="list-heading">
+        <h2 class="visually-hidden" id="list-heading">Archive stories</h2>
+        <form class="filters" id="filters" role="search" aria-label="Filter stories" novalidate>
+          <div class="query-field" id="query-field" hidden>
+            <label for="query">Search titles and summaries</label>
+            <div class="query-row">
+              <input id="query" name="query" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Title or keyword">
+              <button type="submit" class="solid" id="search-submit">Search</button>
+            </div>
+          </div>
+          <div class="filter-row" id="filter-row">
+            <label class="field">Topic
+              <select id="filter-topic"><option value="">All topics</option></select>
+            </label>
+            <label class="field">Source
+              <select id="filter-source"><option value="">All sources</option></select>
+            </label>
+            <label class="field">Published
+              <select id="filter-days">
+                <option value="0">Any time</option>
+                <option value="7">Past week</option>
+                <option value="30">Past month</option>
+                <option value="90">Past 90 days</option>
+              </select>
+            </label>
+            <div class="filter-buttons">
+              <button type="submit" class="solid" id="apply-filters">Apply filters</button>
+              <button type="button" class="text-button" id="clear-filters" hidden>Clear filters</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="list-bar">
+          <p class="list-status" id="list-status" role="status" aria-live="polite"></p>
+          <p class="key-hint" id="key-hint">Keys: <kbd>1</kbd> Archive <kbd>2</kbd> Saved <kbd>3</kbd> Search <kbd>/</kbd> Find <kbd>J</kbd>/<kbd>K</kbd> Move <kbd>S</kbd> Save</p>
+        </div>
+
+        <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+
+        <div class="state" id="state" role="status" hidden>
+          <h2 id="state-title" class="state-title"></h2>
+          <p id="state-description" class="state-description"></p>
+          <button type="button" class="outline" id="state-action" hidden></button>
+        </div>
+
+        <ol class="cards" id="stories" aria-label="Stories"></ol>
+        <button type="button" class="outline more" id="more" hidden>More stories</button>
+      </section>
+
+      <aside class="detail-pane" id="detail" aria-label="Story preview" tabindex="0">
+        <div class="detail-head">
+          <p class="eyebrow">Reading pane</p>
+          <button type="button" class="text-button detail-close" id="detail-close">Back to list</button>
+        </div>
+        <div class="detail-empty" id="detail-empty">
+          <p>Select a story from the list to read its summary here.</p>
+        </div>
+        <article class="detail-story" id="detail-story" hidden>
+          <p class="detail-meta">
+            <span class="tag" id="detail-topic"></span>
+            <span class="detail-source" id="detail-source"></span>
+            <time id="detail-time"></time>
+          </p>
+          <h2 class="detail-title" id="detail-heading" tabindex="-1"></h2>
+          <p class="detail-summary" id="detail-summary"></p>
+          <div class="detail-actions">
+            <a class="solid detail-link" id="detail-link" target="_blank" rel="noopener noreferrer"></a>
+            <button type="button" class="outline bookmark" id="detail-save" aria-pressed="false">Save</button>
+            <button type="button" class="text-button" id="detail-read">Mark read</button>
+          </div>
+          <details class="detail-coverage" id="detail-coverage" hidden>
+            <summary>More coverage</summary>
+            <ul id="detail-coverage-list"></ul>
+          </details>
+        </article>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="page-footer">
+    <p>Dawnfold keeps this archive on this device. Publisher pages open in a new tab.</p>
+  </footer>
+
+  <noscript><p class="noscript">Dawnfold Desk needs JavaScript to read the archive on this device.</p></noscript>
+
+  <template id="card-template">
+    <li class="card">
+      <article>
+        <p class="card-meta">
+          <span class="card-topic"></span>
+          <span class="card-source"></span>
+          <time class="card-time"></time>
+          <span class="card-flag" hidden>Read</span>
+        </p>
+        <h3 class="card-title"><button type="button" class="card-select" aria-controls="detail"></button></h3>
+        <p class="card-summary"></p>
+        <div class="card-actions">
+          <a class="card-link" target="_blank" rel="noopener noreferrer"></a>
+          <button type="button" class="bookmark" aria-pressed="false">Save</button>
+        </div>
+      </article>
+    </li>
+  </template>
+</body>
+</html>

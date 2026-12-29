@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish the Dawnfold portable edition (hourly check; normal daily refresh gate)
+
+[Timer]
+# Hourly checks retry transient feed failures after the production backoff and
+# wake after suspend. publish.py's normal day gate prevents repeat refreshes
+# once today's edition is complete.
+OnCalendar=*-*-* *:00:00
+Persistent=true
+RandomizedDelaySec=10m
+AccuracySec=1m
+Unit=dawnfold-publish.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Dawnfold portable edition reader: a personal newspaper that works offline.">
+<title>Dawnfold — A personal newspaper</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  :root {
+    color-scheme: light dark;
+    --desk: #ede6d8;
+    --desk-hi: #f6f0e4;
+    --paper: #f8f2e2;
+    --paper-hi: #fdf8ec;
+    --paper-lo: #f2ead7;
+    --ink: #26231e;
+    --body: #3f382e;
+    --muted: #5d5446;
+    --link: #5a4316;
+    --line: #a3977f;
+    --chip: #efe5d1;
+    --chip-hover: #e7dcc5;
+    --focus: #3b3324;
+    --error-ink: #7d2417;
+    --error-bg: #fbeadf;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, "Liberation Mono", "Courier New", ui-monospace, monospace;
+    --serif: ui-serif, Georgia, "Times New Roman", serif;
+  }
+  html {
+    min-height: 100%;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background-color: var(--desk);
+  }
+  body {
+    margin: 0 auto;
+    max-width: 44rem;
+    min-width: 0;
+    min-height: 100vh;
+    padding: 1.25rem 1rem 2.5rem;
+    padding-top: max(1.25rem, calc(.75rem + env(safe-area-inset-top)));
+    padding-right: max(min(1rem, 4vw), env(safe-area-inset-right));
+    padding-bottom: max(2.5rem, calc(1.25rem + env(safe-area-inset-bottom)));
+    padding-left: max(min(1rem, 4vw), env(safe-area-inset-left));
+    background-color: var(--desk);
+    background-image: radial-gradient(120% 70% at 50% 0%, var(--desk-hi), var(--desk) 72%);
+    background-attachment: fixed;
+    color: var(--ink);
+    font: 1rem/1.6 var(--mono);
+    overflow-wrap: anywhere;
+  }
+  button, input { font: inherit; }
+  button, a, input[type="file"] { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+  .receipt {
+    position: relative;
+    isolation: isolate;
+    width: min(100%, 40rem);
+    margin: 0 auto;
+    padding: 1.35rem clamp(.9rem, 4.5vw, 1.75rem) 1.5rem;
+  }
+  .receipt::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(90deg, #49341b14, transparent 4%, transparent 96%, #4b351614),
+      linear-gradient(180deg, var(--paper-hi), var(--paper-lo));
+    -webkit-mask:
+      linear-gradient(#000 0 0) center / 100% calc(100% - 5px) no-repeat,
+      radial-gradient(ellipse 3.6px 2.5px at 50% 100%, #000 87%, transparent 100%) top left / 7.3px 3px repeat-x,
+      radial-gradient(ellipse 3.6px 2.5px at 50% 0, #000 87%, transparent 100%) bottom left / 7.3px 3px repeat-x;
+    mask:
+      linear-gradient(#000 0 0) center / 100% calc(100% - 5px) no-repeat,
+      radial-gradient(ellipse 3.6px 2.5px at 50% 100%, #000 87%, transparent 100%) top left / 7.3px 3px repeat-x,
+      radial-gradient(ellipse 3.6px 2.5px at 50% 0, #000 87%, transparent 100%) bottom left / 7.3px 3px repeat-x;
+  }
+  .receipt::after {
+    content: "";
+    position: absolute;
+    inset: 3px 1px;
+    z-index: -2;
+    box-shadow: 0 5px 15px #25211829;
+  }
+
+  .masthead { text-align: center; padding: .1rem 0 .2rem; }
+  .cup { position: relative; width: 56px; height: 40px; margin: 0 auto .3rem; color: var(--ink); opacity: .9; }
+  .cup span { position: absolute; display: block; background: currentColor; }
+  .cup .saucer { left: 1px; bottom: 0; width: 54px; height: 16px; border-radius: 50%; }
+  .cup .handle { right: 2px; top: 9px; width: 16px; height: 14px; border: 3px solid currentColor; border-radius: 50%; background: transparent; }
+  .cup .mug { left: 8px; top: 2px; width: 36px; height: 30px; border-radius: 48% 48% 45% 45% / 22% 22% 65% 65%; box-shadow: 0 2px 0 var(--paper-hi); }
+  .cup .mug::before { content: ""; position: absolute; inset: 3px 3px auto; height: 10px; border-radius: 50%; background: var(--paper-hi); }
+  .kicker { margin: 0; color: var(--muted); font: 700 .75rem/1.4 var(--mono); letter-spacing: .16em; text-transform: uppercase; }
+  h1 { margin: .15rem 0 .1rem; color: var(--ink); font: 750 clamp(1.4rem, 7vw, 2rem)/1.12 var(--mono); letter-spacing: -.035em; }
+  .tagline { margin: 0; color: var(--muted); font: italic 1.0625rem/1.45 var(--serif); }
+  .schedule { max-width: 30rem; margin: .55rem auto 0; color: var(--muted); font-size: .8125rem; line-height: 1.55; }
+
+  .controls { margin-top: 1rem; padding-top: .9rem; border-top: 1px dashed var(--line); }
+  .field-label { display: block; margin-bottom: .4rem; color: var(--ink); font-size: .875rem; font-weight: 700; line-height: 1.45; }
+  .control-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; }
+  .pick { position: relative; display: inline-flex; max-width: 100%; min-width: 0; }
+  .pick-input {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0;
+    opacity: 0; cursor: pointer; font-size: 0;
+  }
+  .pick-input:focus-visible { outline: none; }
+  .pick-face {
+    display: flex; align-items: center; max-width: 100%; min-height: 44px;
+    padding: .55rem .95rem; border: 1px solid var(--ink); border-radius: .45rem;
+    background-color: var(--chip); color: var(--ink);
+    font: 700 .9375rem/1.3 var(--mono); overflow-wrap: anywhere;
+  }
+  .pick:hover .pick-face { background-color: var(--chip-hover); }
+  .pick-input:focus-visible + .pick-face { outline: 3px solid var(--focus); outline-offset: 3px; }
+  button {
+    min-height: 44px; max-width: 100%; padding: .55rem .95rem;
+    border: 1px solid var(--ink); border-radius: .45rem;
+    background-color: var(--chip); color: var(--ink);
+    font: 700 .9375rem/1.3 var(--mono); cursor: pointer; overflow-wrap: anywhere;
+  }
+  button:hover:not(:disabled) { background-color: var(--chip-hover); }
+  button:disabled { opacity: .55; cursor: default; }
+  .hint { margin: .45rem 0 0; color: var(--muted); font-size: .8125rem; line-height: 1.55; }
+
+  .status { margin: .75rem 0 0; padding-left: .65rem; border-left: 3px solid var(--line); color: var(--body); font-size: .875rem; line-height: 1.5; }
+  .status:empty { margin: 0; padding: 0; border: 0; }
+  .error {
+    margin: .75rem 0 0; padding: .55rem .7rem; border: 1px solid #b4553f; border-left-width: 4px;
+    border-radius: .35rem; background-color: var(--error-bg); color: var(--error-ink);
+    font-size: .875rem; font-weight: 600; line-height: 1.5;
+  }
+
+  .empty { margin-top: .9rem; padding: 1.25rem .25rem .4rem; border-top: 1px dashed var(--line); text-align: center; }
+  .empty h2 { margin: 0 0 .35rem; font: 700 1.125rem/1.35 var(--mono); }
+  .empty p { max-width: 28rem; margin: 0 auto; color: var(--muted); font-size: .9375rem; line-height: 1.6; }
+
+  .edition-head { margin-top: .9rem; padding-top: .9rem; border-top: 1px dashed var(--line); }
+  .edition-head h2 { margin: 0; text-align: center; text-transform: uppercase; font: 700 .8125rem/1.4 var(--mono); letter-spacing: .105em; }
+  .slip { margin: .65rem 0 .8rem; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+  .slip div { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: .75rem; }
+  .slip div + div { margin-top: .2rem; }
+  .slip dt { flex: 0 1 auto; }
+  .slip dd { margin: 0 0 0 auto; min-width: 0; text-align: right; }
+  .column-head {
+    display: grid; grid-template-columns: 1.85rem minmax(0, 1fr); align-items: baseline; gap: .55rem;
+    padding-bottom: .45rem; border-bottom: 1px dashed var(--line); color: var(--muted);
+    font-size: .8125rem; font-weight: 700; letter-spacing: .035em; text-transform: uppercase;
+  }
+  .stories { list-style: none; margin: 0; padding: 0; }
+  .story { padding: .95rem 0 .9rem; border-bottom: 1px dashed var(--line); }
+  .story article { display: grid; grid-template-columns: 1.85rem minmax(0, 1fr); align-items: start; gap: .55rem; }
+  .story-index { color: var(--muted); font-size: .75rem; font-weight: 600; line-height: 1.9; font-variant-numeric: tabular-nums; }
+  .story-body { min-width: 0; }
+  .meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .3rem; row-gap: .1rem; margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+  .meta .source { color: var(--ink); font-weight: 700; }
+  .meta .kind { color: var(--link); font-weight: 700; }
+  .meta .kind::before, .meta .when::before { content: "·"; margin-right: .3rem; color: var(--muted); font-weight: 400; }
+  .meta .when { white-space: nowrap; }
+  .title { margin: .35rem 0 .3rem; color: var(--ink); font: 700 clamp(1.0625rem, 4.6vw, 1.25rem)/1.4 var(--mono); letter-spacing: -.018em; text-wrap: pretty; overflow-wrap: anywhere; }
+  .summary { margin: 0 0 .5rem; color: var(--body); font-size: 1rem; line-height: 1.6; text-wrap: pretty; overflow-wrap: anywhere; }
+  .summary.missing { color: var(--muted); font-size: .875rem; font-style: italic; }
+  .original {
+    display: flex; align-items: center; width: 100%; max-width: 100%; min-height: 44px;
+    margin: .55rem 0 0; padding: .5rem .8rem;
+    border: 1px solid var(--line); border-radius: .45rem;
+    background-color: var(--chip); color: var(--link);
+    font-size: .9375rem; font-weight: 700; line-height: 1.45;
+    text-decoration: underline; text-underline-offset: .18em; overflow-wrap: anywhere;
+  }
+  .original:hover { text-decoration-thickness: 2px; background-color: var(--chip-hover); }
+  .original:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  a { color: var(--link); }
+
+  .receipt-footer { margin-top: 1rem; padding-top: .8rem; border-top: 1px dashed var(--line); color: var(--muted); font-size: .8125rem; line-height: 1.55; }
+  .receipt-footer p { margin: .2rem 0 0; }
+  .receipt-footer p:first-child { margin-top: 0; }
+  .receipt-footer .format { margin-top: .55rem; font-size: .75rem; letter-spacing: .03em; text-transform: uppercase; }
+
+  @media (max-width: 340px) {
+    body {
+      padding-top: max(1rem, calc(.6rem + env(safe-area-inset-top)));
+      padding-right: max(min(.75rem, 4vw), env(safe-area-inset-right));
+      padding-bottom: max(2rem, calc(1rem + env(safe-area-inset-bottom)));
+      padding-left: max(min(.75rem, 4vw), env(safe-area-inset-left));
+    }
+    .receipt { padding: 1.1rem min(.75rem, 4vw) 1.25rem; }
+    .story { padding: .8rem 0; }
+    .column-head, .story article { grid-template-columns: 1.5rem minmax(0, 1fr); gap: .4rem; }
+    .original { padding-inline: .6rem; }
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --desk: #12100c;
+      --desk-hi: #1e1a13;
+      --paper: #191711;
+      --paper-hi: #211d15;
+      --paper-lo: #14120d;
+      --ink: #f3ecdd;
+      --body: #e2dacb;
+      --muted: #c2b7a3;
+      --link: #f1cf8c;
+      --line: #5f5647;
+      --chip: #26221b;
+      --chip-hover: #302b22;
+      --focus: #f1cf8c;
+      --error-ink: #ffb9a8;
+      --error-bg: #2c1712;
+    }
+    .receipt::before {
+      background-image:
+        linear-gradient(90deg, #00000038, transparent 4%, transparent 96%, #00000038),
+        linear-gradient(180deg, var(--paper-hi), var(--paper-lo));
+    }
+    .error { border-color: #8c4a3c; }
+    .cup { opacity: .85; }
+  }
+
+  @media (forced-colors: active) {
+    .original, button, .pick-face { border: 1px solid ButtonText; }
+    .original, a { color: LinkText; }
+    .cup { display: none; }
+  }
+
+  @media print {
+    :root {
+      color-scheme: light;
+      --desk: #fff; --desk-hi: #fff; --paper: #fff; --paper-hi: #fff; --paper-lo: #fff;
+      --ink: #000; --body: #111; --muted: #333; --link: #000; --line: #777;
+      --chip: #fff; --chip-hover: #fff; --focus: #000; --error-ink: #000; --error-bg: #fff;
+    }
+    html, body { background-color: #fff !important; background-image: none !important; }
+    body { max-width: none; min-height: 0; padding: 0; color: #000; font-size: 11pt; line-height: 1.45; }
+    .receipt { width: auto; max-width: none; padding: 0; }
+    .receipt::before { background-color: #fff; background-image: none; -webkit-mask: none; mask: none; }
+    .receipt::after { display: none; }
+    .cup, .kicker, .schedule, .controls, .status, .error, .empty, #host-note, .receipt-footer { display: none !important; }
+    .masthead { padding: 0 0 .5rem; }
+    h1 { font-size: 18pt; }
+    .tagline { font-size: 11pt; }
+    .edition-head { margin-top: .5rem; padding-top: .5rem; }
+    .story { padding: .55rem 0; break-inside: avoid; page-break-inside: avoid; }
+    .story article { grid-template-columns: 1.5rem minmax(0, 1fr); }
+    .title { font-size: 12pt; }
+    .summary { font-size: 10pt; line-height: 1.45; }
+    .meta, .story-index, .slip, .column-head { font-size: 9.5pt; color: #333; }
+    .meta .source, .title { color: #000; }
+    .original {
+      display: inline; width: auto; min-height: 0; margin: .15rem 0 0; padding: 0;
+      border: 0; border-radius: 0; background-color: #fff; color: #000;
+      font-size: 9.5pt; line-height: 1.45; text-decoration: underline;
+    }
+  }
+</style>
+</head>
+<body>
+<main id="main">
+  <section class="receipt" aria-labelledby="brand">
+    <header class="masthead">
+      <div class="cup" aria-hidden="true"><span class="saucer"></span><span class="handle"></span><span class="mug"></span></div>
+      <p class="kicker">Portable Edition</p>
+      <h1 id="brand">Dawnfold</h1>
+      <p class="tagline">A personal newspaper</p>
+      <p class="schedule" id="schedule-note">Imported editions stay on this device. Nothing is uploaded.</p>
+    </header>
+
+    <nav class="controls" aria-label="Edition">
+      <label class="field-label" for="edition-file">Import a portable edition</label>
+      <div class="control-row">
+        <div class="pick">
+          <input id="edition-file" class="pick-input" type="file" accept=".json,application/json" aria-describedby="limit-note">
+          <span class="pick-face" aria-hidden="true">Import edition</span>
+        </div>
+        <button id="refresh-edition" type="button" hidden>Refresh edition</button>
+      </div>
+      <p class="hint" id="limit-note">Choose one edition JSON file, up to 256 KB. A new file is used only when the whole edition is valid.</p>
+    </nav>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section id="empty" class="empty" aria-labelledby="empty-title">
+      <h2 id="empty-title">No edition saved yet</h2>
+      <p>Choose a Dawnfold portable edition JSON file above to start reading. It works offline and stays in this browser.</p>
+    </section>
+
+    <section id="edition" class="edition" aria-labelledby="edition-heading" hidden>
+      <header class="edition-head">
+        <h2 id="edition-heading" tabindex="-1">Daily Edition</h2>
+        <dl class="slip">
+          <div><dt>Date</dt><dd><time id="edition-day"></time></dd></div>
+          <div><dt>Stories</dt><dd id="edition-count"></dd></div>
+          <div><dt>Reading time</dt><dd id="edition-minutes"></dd></div>
+        </dl>
+        <div class="column-head" aria-hidden="true"><span>No.</span><span>Story</span></div>
+      </header>
+      <ol id="stories" class="stories" aria-label="Stories"></ol>
+    </section>
+
+    <footer class="receipt-footer">
+      <p id="privacy-note">Kept on this device. Dawnfold never uploads your edition.</p>
+      <p id="host-note" hidden>On this site, Refresh edition reads the scheduled edition file only when you press it. Nothing loads by itself.</p>
+      <p class="format">Portable edition v1 · <span>Dawnfold</span></p>
+    </footer>
+  </section>
+</main>
+
+<template id="story-template">
+  <li class="story">
+    <article>
+      <span class="story-index" aria-hidden="true"></span>
+      <div class="story-body">
+        <p class="meta"><span class="source"></span><span class="kind" hidden></span><time class="when"></time></p>
+        <h3 class="title"></h3>
+        <p class="summary"></p>
+        <a class="original" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+    </article>
+  </li>
+</template>
+
+<script>
+(() => {
+  "use strict";
+
+  // The only key this reader reads or writes. Values are always re-validated.
+  const STORAGE_KEY = "dawnfold.portable.edition.v1";
+  const MAX_BYTES = 256 * 1024;
+  const MAX_STORIES = 24;
+  const MAX_URL = 2000;
+  const MAX_AT = 4102444800;
+  const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const URL_PATTERN = /^https?:\/\//i;
+  const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
+  const HAS = Object.prototype.hasOwnProperty;
+
+  const $ = (id) => document.getElementById(id);
+  const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+  const mediumDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+  const fullDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
+
+  let current = null;
+  let sequence = 0;
+
+  function own(object, key) {
+    return HAS.call(object, key) ? object[key] : undefined;
+  }
+
+  function isRecord(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function cleanText(value, what, limit, required) {
+    if (typeof value !== "string") throw new Error(`${what} is missing.`);
+    const text = value.replace(CONTROL_PATTERN, " ").replace(/\s+/g, " ").trim();
+    if (required && !text) throw new Error(`${what} is empty.`);
+    if (text.length > limit) throw new Error(`${what} is too long.`);
+    return text;
+  }
+
+  function cleanDay(value) {
+    if (typeof value !== "string") throw new Error("The edition date is missing.");
+    const match = DAY_PATTERN.exec(value);
+    if (!match) throw new Error("The edition date must use YYYY-MM-DD.");
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (year < 2000 || year > 2100) throw new Error("The edition date is outside the supported range.");
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+      throw new Error("The edition date is not a real calendar day.");
+    }
+    return value;
+  }
+
+  function cleanUrl(value, where) {
+    if (typeof value !== "string") throw new Error(`${where} has no link.`);
+    const raw = value.trim();
+    if (!raw) throw new Error(`${where} has no link.`);
+    if (raw.length > MAX_URL || !URL_PATTERN.test(raw) || /[\s\u0000-\u001f\u007f]/.test(raw)) {
+      throw new Error(`${where} has a link that is not allowed.`);
+    }
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error(`${where} has a link that is not allowed.`);
+    }
+    if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname ||
+        parsed.username || parsed.password) {
+      throw new Error(`${where} has a link that is not allowed.`);
+    }
+    return parsed.href;
+  }
+
+  // Returns a new object holding only the public portable edition v1 fields.
+  // Unknown keys are dropped here, so they can never be rendered or saved.
+  function validateEdition(data) {
+    if (!isRecord(data)) throw new Error("The edition must be a JSON object.");
+    if (own(data, "schema") !== 1) throw new Error("The edition needs schema 1.");
+    const day = cleanDay(own(data, "day"));
+    const rows = own(data, "stories");
+    if (!Array.isArray(rows)) throw new Error("The edition has no stories list.");
+    if (rows.length === 0) throw new Error("The edition has no stories.");
+    if (rows.length > MAX_STORIES) throw new Error(`The edition has more than ${MAX_STORIES} stories.`);
+    const stories = rows.map((row, index) => {
+      const where = `Story ${index + 1}`;
+      if (!isRecord(row)) throw new Error(`${where} is not a JSON object.`);
+      const rawId = own(row, "id");
+      const id = typeof rawId === "string" ? rawId.trim() : "";
+      if (!id || id.length > 100 || CONTROL_PATTERN.test(rawId)) {
+        throw new Error(`${where} has an invalid id.`);
+      }
+      const title = cleanText(own(row, "title"), `${where} title`, 200, true);
+      const summary = cleanText(own(row, "summary"), `${where} summary`, 1000, false);
+      const url = cleanUrl(own(row, "url"), where);
+      const source = cleanText(own(row, "source"), `${where} source`, 120, true);
+      const at = own(row, "at");
+      if (typeof at !== "number" || !Number.isInteger(at) || at < 0 || at > MAX_AT) {
+        throw new Error(`${where} has an invalid publication time.`);
+      }
+      const kind = own(row, "kind");
+      if (kind !== "article" && kind !== "video") throw new Error(`${where} has an unknown kind.`);
+      return { id, title, summary, url, source, at, kind };
+    });
+    return { schema: 1, day, stories };
+  }
+
+  function parseEditionBytes(buffer) {
+    if (!buffer || buffer.byteLength === 0) throw new Error("The edition is empty.");
+    if (buffer.byteLength > MAX_BYTES) throw new Error("The edition is larger than the 256 KB limit.");
+    let text;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch {
+      throw new Error("The edition is not UTF-8 text.");
+    }
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("The edition is not valid JSON.");
+    }
+    return validateEdition(data);
+  }
+
+  function readSaved() {
+    let raw;
+    try {
+      raw = window.localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return { state: "blocked" };
+    }
+    if (raw === null) return { state: "empty" };
+    try {
+      if (raw.length > MAX_BYTES) throw new Error("Saved copy is too large.");
+      return { state: "ok", edition: validateEdition(JSON.parse(raw)) };
+    } catch {
+      try { window.localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+      return { state: "invalid" };
+    }
+  }
+
+  function saveEdition(edition) {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(edition));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearMessages() {
+    $("status").textContent = "";
+    $("error").textContent = "";
+    $("error").hidden = true;
+  }
+
+  function announce(text) {
+    $("status").textContent = text;
+  }
+
+  function warn(text) {
+    $("status").textContent = "";
+    $("error").textContent = text;
+    $("error").hidden = false;
+  }
+
+  function begin() {
+    sequence += 1;
+    $("refresh-edition").disabled = true;
+    return sequence;
+  }
+
+  function end(ticket) {
+    if (ticket === sequence) $("refresh-edition").disabled = false;
+  }
+
+  function formatDay(day) {
+    const [year, month, date] = day.split("-").map(Number);
+    return mediumDate.format(new Date(year, month - 1, date, 12));
+  }
+
+  function render() {
+    const list = $("stories");
+    list.replaceChildren();
+    if (!current) {
+      $("edition").hidden = true;
+      $("empty").hidden = false;
+      return;
+    }
+    $("empty").hidden = true;
+    $("edition").hidden = false;
+    $("edition-day").textContent = formatDay(current.day);
+    $("edition-day").dateTime = current.day;
+    const count = current.stories.length;
+    $("edition-count").textContent = `${count} ${count === 1 ? "story" : "stories"}`;
+    let words = 0;
+    const template = $("story-template");
+    current.stories.forEach((story, index) => {
+      const node = template.content.firstElementChild.cloneNode(true);
+      const heading = node.querySelector(".title");
+      const headingId = `story-${index + 1}-title`;
+      heading.id = headingId;
+      heading.textContent = story.title;
+      node.querySelector("article").setAttribute("aria-labelledby", headingId);
+      node.querySelector(".story-index").textContent = String(index + 1).padStart(2, "0");
+      node.querySelector(".source").textContent = story.source;
+      const kind = node.querySelector(".kind");
+      if (story.kind === "video") {
+        kind.textContent = "Video";
+        kind.hidden = false;
+      }
+      const published = new Date(story.at * 1000);
+      const when = node.querySelector(".when");
+      when.dateTime = published.toISOString();
+      when.textContent = shortDate.format(published);
+      when.title = fullDate.format(published);
+      const summary = node.querySelector(".summary");
+      if (story.summary) {
+        summary.textContent = story.summary;
+      } else {
+        summary.textContent = "No summary provided by the publisher.";
+        summary.classList.add("missing");
+      }
+      const link = node.querySelector(".original");
+      link.href = story.url;
+      link.textContent = story.kind === "video" ? "Watch video ↗" : "Read original ↗";
+      list.append(node);
+      words += story.title.split(/\s+/).filter(Boolean).length;
+      if (story.summary) words += story.summary.split(/\s+/).filter(Boolean).length;
+    });
+    $("edition-minutes").textContent = `${Math.max(1, Math.ceil(words / 100))} min read`;
+  }
+
+  function readBytes(file) {
+    if (typeof file.arrayBuffer === "function") return file.arrayBuffer();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("The edition could not be read."));
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  async function importFile(file) {
+    if (!file) return;
+    const ticket = begin();
+    clearMessages();
+    try {
+      if (file.size > MAX_BYTES) throw new Error("The edition is larger than the 256 KB limit.");
+      if (file.size === 0) throw new Error("The edition is empty.");
+      const buffer = await readBytes(file);
+      if (ticket !== sequence) return;
+      const edition = parseEditionBytes(buffer);
+      if (ticket !== sequence) return;
+      const saved = saveEdition(edition);
+      current = edition;
+      render();
+      $("edition-heading").focus({ preventScroll: false });
+      announce(
+        `Imported the edition for ${formatDay(edition.day)}. ` +
+        (saved ? "Saved on this device." : "This browser could not save a copy, so it will be gone after a reload."),
+      );
+    } catch (error) {
+      if (ticket !== sequence) return;
+      const reason = error && typeof error.message === "string" && error.message
+        ? error.message : "The edition could not be read.";
+      warn(`Import failed: ${reason} Nothing was changed.`);
+    } finally {
+      end(ticket);
+    }
+  }
+
+  function scheduleTarget() {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      return { error: "Scheduled refresh only works when this reader is hosted on a private site." };
+    }
+    const params = new URLSearchParams(location.search);
+    let raw = "edition.json";
+    if (params.has("edition")) raw = (params.get("edition") || "").trim();
+    if (!raw || raw.length > 1000) return { error: "The scheduled edition address is not valid." };
+    let target;
+    try {
+      target = new URL(raw, document.baseURI);
+    } catch {
+      return { error: "The scheduled edition address is not valid." };
+    }
+    if ((target.protocol !== "http:" && target.protocol !== "https:") ||
+        target.origin !== location.origin || target.username || target.password) {
+      return { error: "Scheduled refresh is limited to files on this site." };
+    }
+    return { url: target.href };
+  }
+
+  async function readLimited(response) {
+    if (!response.body || typeof response.body.getReader !== "function") {
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength > MAX_BYTES) throw new Error("The edition is larger than the 256 KB limit.");
+      return buffer;
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        total += part.value.byteLength;
+        if (total > MAX_BYTES) {
+          try { await reader.cancel(); } catch { /* stream already closed */ }
+          throw new Error("The edition is larger than the 256 KB limit.");
+        }
+        chunks.push(part.value);
+      }
+    } finally {
+      try { reader.releaseLock(); } catch { /* stream already released */ }
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes.buffer;
+  }
+
+  function refreshReason(error) {
+    if (error && error.name === "TypeError") {
+      return navigator.onLine === false
+        ? "You are offline. Reconnect, then try Refresh edition again."
+        : "Could not reach a scheduled edition on this site.";
+    }
+    return error && typeof error.message === "string" && error.message
+      ? error.message : "The scheduled edition could not be read.";
+  }
+
+  async function refreshEdition() {
+    const target = scheduleTarget();
+    const ticket = begin();
+    clearMessages();
+    try {
+      if (target.error) throw new Error(target.error);
+      const response = await fetch(target.url, {
+        method: "GET",
+        mode: "same-origin",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        headers: { Accept: "application/json" },
+      });
+      if (ticket !== sequence) return;
+      if (response.status === 404) throw new Error("No scheduled edition was found on this site.");
+      if (response.status !== 200) throw new Error("The scheduled edition is not available right now.");
+      let finalOrigin = "";
+      try { finalOrigin = new URL(response.url).origin; } catch { /* handled below */ }
+      if (response.type !== "basic" || finalOrigin !== location.origin) {
+        throw new Error("The scheduled edition did not come from this site.");
+      }
+      const declared = response.headers.get("Content-Length");
+      if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > MAX_BYTES) {
+        try { if (response.body) await response.body.cancel(); } catch { /* nothing to cancel */ }
+        throw new Error("The edition is larger than the 256 KB limit.");
+      }
+      const buffer = await readLimited(response);
+      if (ticket !== sequence) return;
+      const edition = parseEditionBytes(buffer);
+      if (ticket !== sequence) return;
+      const saved = saveEdition(edition);
+      current = edition;
+      render();
+      announce(
+        `Updated to the edition for ${formatDay(edition.day)}. ` +
+        (saved ? "Saved on this device." : "This browser could not save a copy, so it will be gone after a reload."),
+      );
+    } catch (error) {
+      if (ticket !== sequence) return;
+      warn(`Refresh failed: ${refreshReason(error)} Nothing was changed.`);
+    } finally {
+      end(ticket);
+    }
+  }
+
+  function init() {
+    const hosted = location.protocol === "http:" || location.protocol === "https:";
+    $("refresh-edition").hidden = !hosted;
+    $("host-note").hidden = !hosted;
+    $("refresh-edition").addEventListener("click", () => { refreshEdition(); });
+    $("edition-file").addEventListener("change", (event) => {
+      const input = event.currentTarget;
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (file) importFile(file);
+    });
+    const saved = readSaved();
+    if (saved.state === "ok") {
+      current = saved.edition;
+      render();
+      announce("Showing the edition saved on this device.");
+    } else {
+      render();
+      if (saved.state === "invalid") {
+        announce("A saved copy on this device could not be read, so it was cleared. Import an edition to replace it.");
+      } else if (saved.state === "blocked") {
+        announce("This browser blocked local saving. Imported editions will last until this page is closed.");
+      }
+    }
+    $("refresh-edition").disabled = false;
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=Dawnfold self-hosted daily edition publisher
+
+[Service]
+Type=oneshot
+# Edit the checkout path, interpreter, database and handoff folder for your
+# account. %h is your home directory. The database is the same dedicated
+# Dawnfold/PatchCue news database used by the reader.
+ExecStart=/usr/bin/python3 %h/dawnfold/deploy/publish.py --db %h/.local/share/PatchCue/news.sqlite3 --out %h/Dawnfold/handoff
+# 0 = published or already up to date; 3 = kept last good (offline/partial/empty).
+SuccessExitStatus=0 3
+Environment=PYTHONUTF8=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=yes
+Nice=10

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Dawnfold — A personal newspaper">
+  <meta name="application-name" content="Dawnfold">
+  <title>Dawnfold — A personal newspaper</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <script src="sidepanel.js" defer></script>
+</head>
+<body>
+  <main id="connection" aria-live="polite">
+    <h1>Dawnfold</h1>
+    <p class="tagline">A personal newspaper</p>
+    <p id="status">Connecting to Dawnfold on this device…</p>
+    <code id="command" hidden>py -3.13 -m patchcue sidebar</code>
+    <button id="retry" type="button" hidden>Reconnect</button>
+  </main>
+  <iframe id="receipt" title="Dawnfold — A personal newspaper" hidden></iframe>
+</body>
+</html>

@@ -1,0 +1,44 @@
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-width: 0; }
+button, input, select, textarea { font: inherit; }
+button, summary, input[type="range"] { cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+button, a, summary, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+button { color: inherit; }
+.toolbar, main { max-width: 530px; margin-inline: auto; }
+.toolbar { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 7px; padding: 0 18px; }
+.toolbar nav { display: flex; align-items: center; gap: 2px; }
+.toolbar button { min-height: 39px; }
+main { padding: 0 14px 30px; }
+.receipt { position: relative; margin-block: 5px 12px; padding: 20px clamp(14px, 5vw, 28px) 23px; }
+.scale { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.exploration input { width: 100%; min-height: 25px; margin: 4px 0 0; }
+.stories, .coverage ul, #health-list { list-style: none; margin: 0; padding: 0; }
+.story article { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start; gap: 10px; }
+.metadata, .story-actions { display: flex; align-items: center; flex-wrap: wrap; }
+.story-actions { gap: 6px; }
+.story-actions > * { min-height: 35px; display: inline-flex; align-items: center; }
+.story-actions .original { margin-right: auto; }
+.story-title, .summary, .publisher, .coverage a { overflow-wrap: anywhere; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.state { text-align: center; }
+.dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+dialog { width: min(440px, calc(100% - 22px)); max-height: min(83vh, 690px); padding: 0; }
+dialog form { padding: 16px; min-width: 0; }
+dialog h2 { margin: 0; }
+fieldset { margin: 0; padding: 0; min-inline-size: 0; border: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+.chips label { cursor: pointer; display: inline-flex; align-items: center; }
+.chips input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.sources-list { display: grid; gap: 5px; margin-top: 10px; }
+.sources-list label { min-height: 31px; display: flex; align-items: center; gap: 8px; }
+.dialog-footer { display: flex; justify-content: flex-end; }
+#chat-text, #chat-source, #chat-file { display: block; width: 100%; margin: 4px 0 10px; min-width: 0; }
+#chat-text { resize: vertical; }
+@media (max-width: 330px) {
+  .toolbar { padding-inline: 11px; }
+  main { padding-inline: 10px; }
+  .story article { grid-template-columns: 23px minmax(0, 1fr); gap: 8px; }
+}

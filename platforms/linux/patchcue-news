@@ -1,0 +1,961 @@
+#!/usr/bin/env python3
+"""Compact per-user Linux launcher for the local Dawnfold reader.
+
+Reuses patchcue.sidebar.create_server in a detached helper process, stores
+state under XDG directories, reports explicit states, writes a small atomic
+per-port failure report for Terminal=false desktop launches, and opens the
+loopback reader in the normal browser. Standard library only; no root, shell
+or tray.
+"""
+
+import argparse, errno, http.client, json, os, posixpath, secrets, shlex, shutil
+import signal, socket, subprocess, sys, threading, time
+from contextlib import contextmanager
+from pathlib import Path
+
+APP = "patchcue-news"
+DESKTOP_NAME = "patchcue-news.desktop"
+MANAGED_MARKER = "X-PatchCue-Managed=true"
+SERVICE_NAME = "patchcue-news"
+DEFAULT_PORT = 8765
+DEFAULT_TIMEOUT = 10.0
+MIN_PYTHON = (3, 11)
+TCP_TIMEOUT = 0.4
+HEALTH_TIMEOUT = 0.6
+POLL_INTERVAL = 0.15
+BROWSER_GRACE = 0.75
+STOP_GRACE = 4.0
+SCRIPT_PATH = Path(__file__).resolve()
+SOURCE_ROOT = SCRIPT_PATH.parents[2]
+PROC_ROOT = Path("/proc")
+FAILURE_REPORT_STATES = frozenset({
+    "busy", "unresponsive", "launch-unsupported", "not-installed", "startup-failed",
+    "port-in-use", "instance-conflict", "health-timeout", "browser-failed", "stop-failed",
+})
+CLEARED_REPORT_STATES = frozenset({"ready", "already-running", "stopped"})
+
+
+def _abs(value):
+    return posixpath.isabs(value) or os.path.isabs(value)
+
+
+def home_dir():
+    value = os.environ.get("HOME", "")
+    return Path(value) if value and _abs(value) else Path.home()
+
+
+def _xdg(name, *fallback):
+    value = os.environ.get(name, "")
+    return Path(value) if value and _abs(value) else home_dir().joinpath(*fallback)
+
+
+def xdg_data_home(): return _xdg("XDG_DATA_HOME", ".local", "share")
+
+
+def xdg_state_home(): return _xdg("XDG_STATE_HOME", ".local", "state")
+
+
+def xdg_config_home(): return _xdg("XDG_CONFIG_HOME", ".config")
+
+
+def xdg_runtime_dir():
+    value = os.environ.get("XDG_RUNTIME_DIR", "")
+    path = Path(value) if value and _abs(value) else None
+    return path if path is not None and path.is_dir() else None
+
+
+def data_database_path(): return xdg_data_home() / "PatchCue" / "news.sqlite3"
+
+
+def state_directory(): return xdg_state_home() / APP
+
+
+def state_file_for(port): return state_directory() / f"server-{port}.json"
+
+
+def log_file_for(port): return state_directory() / f"server-{port}.log"
+
+
+def report_file_for(port): return state_directory() / f"report-{port}.json"
+
+
+def installed_desktop_path(): return xdg_data_home() / "applications" / DESKTOP_NAME
+
+
+def resolve_database(raw):
+    if raw is None:
+        return Path(os.path.abspath(str(data_database_path())))
+    expanded = os.path.expanduser(raw)
+    return Path(expanded if os.path.isabs(expanded) else os.path.abspath(expanded))
+
+
+def check_source():
+    package = SOURCE_ROOT / "patchcue"
+    if (package / "__main__.py").is_file() and (package / "sidebar.py").is_file():
+        return None
+    return f"Dawnfold source package not found at {package}. Run from platforms/linux next to the patchcue/ package."
+
+
+def query_health(port, timeout=HEALTH_TIMEOUT):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("GET", "/api/health", headers={"Accept": "application/json", "Connection": "close"})
+        response = conn.getresponse()
+        status, body = response.status, response.read(65537)
+        media = (response.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+    except ConnectionRefusedError:
+        return {"kind": "refused"}
+    except (OSError, http.client.HTTPException) as exc:
+        return {"kind": "error", "error": str(exc)}
+    finally:
+        conn.close()
+    if status != 200 or media != "application/json" or len(body) > 65536:
+        return {"kind": "foreign", "reason": f"HTTP {status} with content type {media or 'missing'}"}
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {"kind": "foreign", "reason": "health response was not JSON"}
+    if not isinstance(payload, dict) or payload.get("service") != SERVICE_NAME:
+        return {"kind": "foreign", "reason": "health response was not from the Dawnfold service"}
+    instance = payload.get("instance")
+    if instance is not None and not isinstance(instance, str):
+        return {"kind": "foreign", "reason": "health response had an invalid instance token"}
+    return {"kind": "patchcue", "instance": instance}
+
+
+def tcp_reachable(port, timeout=TCP_TIMEOUT):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def classify_port(port):
+    if not tcp_reachable(port): return "free", None
+    health = query_health(port)
+    if health["kind"] == "patchcue": return "patchcue", health
+    if health["kind"] == "refused": return "free", None
+    return "foreign", health.get("reason") or health.get("error") or "listener did not return Dawnfold health JSON"
+
+
+def read_state(port):
+    try:
+        data = json.loads(state_file_for(port).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or type(data.get("port")) is not int
+            or data.get("port") != port or not isinstance(data.get("instance"), str)):
+        return None
+    return data
+
+
+def write_state(port, payload):
+    directory = state_directory()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target, temp = state_file_for(port), directory / f".server-{port}.{os.getpid()}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=True, sort_keys=True)
+            handle.write("\n")
+        os.replace(temp, target)
+    finally:
+        try:
+            if temp.exists(): temp.unlink()
+        except OSError:
+            pass
+
+
+def remove_state(port):
+    try:
+        state_file_for(port).unlink()
+    except OSError:
+        pass
+
+
+def write_report(port, payload):
+    directory = state_directory()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = report_file_for(port)
+    temp = directory / f".report-{port}.{os.getpid()}.{threading.get_ident()}.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=True, sort_keys=True)
+            handle.write("\n")
+        os.replace(temp, target)
+    finally:
+        try:
+            if temp.exists(): temp.unlink()
+        except OSError:
+            pass
+
+
+def remove_report(port):
+    try:
+        report_file_for(port).unlink()
+    except OSError:
+        pass
+
+
+def update_report(state, fields):
+    port = fields.get("port")
+    if type(port) is not int or not 1 <= port <= 65535:
+        return
+    try:
+        if state in FAILURE_REPORT_STATES:
+            payload = {"state": state, "at": int(time.time())}
+            for key, value in fields.items():
+                if isinstance(value, (str, int)) and not isinstance(value, bool):
+                    payload[key] = value
+            write_report(port, payload)
+        elif state in CLEARED_REPORT_STATES:
+            remove_report(port)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def configure_stdio():
+    # UTF-8 even under LC_ALL=C with PYTHONUTF8=0; surrogateescape round-trips
+    # non-ASCII POSIX argv bytes decoded under an ASCII locale.
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None: continue
+        try:
+            reconfigure(encoding="utf-8", errors="surrogateescape")
+        except (OSError, ValueError):
+            pass
+
+
+def emit(state, **fields):
+    configure_stdio()
+    print(f"{APP}: {state}", flush=True)
+    for key, value in fields.items():
+        if value is not None:
+            print(f"{key}={str(value).replace(chr(13), ' ').replace(chr(10), ' ')}", flush=True)
+    update_report(state, fields)
+
+
+def same_path(left, right):
+    try:
+        return os.path.normcase(os.path.realpath(str(left))) == os.path.normcase(os.path.realpath(str(right)))
+    except (OSError, ValueError):
+        return str(left) == str(right)
+
+
+def state_matches(state, db_path, health):
+    if not state or not health.get("instance") or state.get("instance") != health["instance"]:
+        return False
+    stored = state.get("database")
+    return isinstance(stored, str) and same_path(stored, db_path)
+
+
+def _valid_pid(pid):
+    return isinstance(pid, int) and not isinstance(pid, bool) and 0 < pid <= 2147483647
+
+
+def _boot_id():
+    if os.name != "posix":
+        return None
+    try:
+        value = (PROC_ROOT / "sys" / "kernel" / "random" / "boot_id").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    return value or None
+
+
+def proc_start_identity(pid):
+    if os.name != "posix" or not _valid_pid(pid):
+        return None
+    try:
+        raw = (PROC_ROOT / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    close = raw.rfind(")")
+    if close < 0:
+        return None
+    fields = raw[close + 1:].split()
+    if len(fields) < 20 or fields[0] == "Z":
+        return None
+    try:
+        started = int(fields[19])
+    except ValueError:
+        return None
+    boot = _boot_id()
+    if started < 0 or boot is None:
+        return None
+    return {"start": started, "boot": boot}
+
+
+def _identity_matches(state, identity):
+    if not isinstance(state, dict) or identity is None:
+        return False
+    stored = state.get("proc_start")
+    boot = state.get("boot_id")
+    return (isinstance(stored, int) and not isinstance(stored, bool) and stored >= 0
+            and isinstance(boot, str) and bool(boot)
+            and identity["start"] == stored and identity["boot"] == boot)
+
+
+def pid_alive(pid):
+    if os.name != "posix" or not _valid_pid(pid): return False
+    try:
+        stat = (PROC_ROOT / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        close = stat.rfind(")")
+        if close >= 0 and stat[close + 1:].lstrip()[:1] == "Z": return False
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _service_cmdline_matches(pid, port, state):
+    if os.name != "posix" or not _valid_pid(pid) or type(port) is not int:
+        return False
+    if not isinstance(state, dict):
+        return False
+    if type(state.get("port")) is not int or state.get("port") != port or state.get("pid") != pid:
+        return False
+    if state.get("launcher") != str(SCRIPT_PATH):
+        return False
+    database = state.get("database")
+    if not isinstance(database, str) or not _abs(database):
+        return False
+    try:
+        raw = (PROC_ROOT / str(pid) / "cmdline").read_bytes()
+    except OSError:
+        return False
+    parts = raw.split(b"\0")
+    if parts and parts[-1] == b"":
+        parts.pop()
+    if not parts or any(not part for part in parts):
+        return False
+    try:
+        expected = [os.fsencode(arg) for arg in ("-B", str(SCRIPT_PATH), "--serve", str(port), database)]
+    except (UnicodeError, ValueError):
+        return False
+    return len(parts) == len(expected) + 1 and parts[1:] == expected
+
+
+def is_our_service(pid, port, state=None):
+    if os.name != "posix" or not _valid_pid(pid):
+        return False
+    if not _service_cmdline_matches(pid, port, state):
+        return False
+    return _identity_matches(state, proc_start_identity(pid))
+
+
+class PidfdUnavailable(RuntimeError):
+    pass
+
+
+def _pidfd_api():
+    opener = getattr(os, "pidfd_open", None)
+    sender = getattr(signal, "pidfd_send_signal", None)
+    if os.name != "posix" or not callable(opener) or not callable(sender):
+        raise PidfdUnavailable("Linux pidfd_open and pidfd_send_signal are not available.")
+    return opener, sender
+
+
+def pidfd_supported():
+    try:
+        opener, sender = _pidfd_api()
+        handle = opener(os.getpid())
+        try:
+            sender(handle, 0)
+        finally:
+            os.close(handle)
+    except (PidfdUnavailable, OSError):
+        return False
+    return True
+
+
+def _stop_owned_process(pid, port, state):
+    opener, sender = _pidfd_api()
+    if not _valid_pid(pid) or not is_our_service(pid, port, state):
+        return False
+    try:
+        pidfd = opener(pid)
+    except ProcessLookupError:
+        return True
+    except OSError as exc:
+        if getattr(exc, "errno", None) in (errno.ENOSYS, errno.EINVAL):
+            raise PidfdUnavailable("This Linux kernel does not support pidfd_open.") from exc
+        raise
+    try:
+        if not is_our_service(pid, port, state):
+            return False
+        for sig, grace in ((signal.SIGINT, STOP_GRACE), (signal.SIGTERM, 1.5), (signal.SIGKILL, 1.0)):
+            if not _identity_matches(state, proc_start_identity(pid)):
+                return True
+            try:
+                sender(pidfd, sig)
+            except ProcessLookupError:
+                return True
+            except OSError:
+                continue
+            if wait_until(lambda: not _identity_matches(state, proc_start_identity(pid)), grace):
+                return True
+        return not _identity_matches(state, proc_start_identity(pid))
+    finally:
+        try:
+            os.close(pidfd)
+        except OSError:
+            pass
+
+
+def stop_process(pid, port, state=None):
+    try:
+        return _stop_owned_process(pid, port, state)
+    except (PidfdUnavailable, OSError):
+        return False
+
+
+def wait_until(predicate, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate(): return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def _signal_proc(proc, sig):
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, sig)
+        elif sig == signal.SIGTERM:
+            proc.terminate()
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
+def terminate_child(proc, grace=3.0):
+    if proc is None or proc.poll() is not None: return
+    _signal_proc(proc, signal.SIGTERM)
+    if wait_until(lambda: proc.poll() is not None, grace): return
+    _signal_proc(proc, signal.SIGKILL)
+    try:
+        proc.wait(timeout=1.0)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def detach_process(proc):
+    # The detached service outlives this launcher; mark Popen as reaped.
+    try:
+        proc.returncode = 0
+    except Exception:
+        pass
+
+
+def log_tail(path, limit=600):
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    lines = [line.strip() for line in data[-limit * 4:].decode("utf-8", "replace").splitlines() if line.strip()]
+    return " | ".join(lines[-3:])[:limit]
+
+
+def _python_works(candidate):
+    code = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+    try:
+        result = subprocess.run([candidate, "-c", code], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=5, check=False)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def select_python():
+    raw = os.environ.get("PATCHCUE_PYTHON", "")
+    explicit = raw.strip()
+    if explicit:
+        candidate = os.path.expanduser(explicit)
+        if (os.sep in candidate or (os.altsep and os.altsep in candidate)) and not os.path.isabs(candidate):
+            candidate = os.path.abspath(candidate)
+        if _python_works(candidate): return candidate, None
+        return None, f"PATCHCUE_PYTHON={raw!r} is not a working Python 3.11 or newer executable."
+    if sys.version_info >= MIN_PYTHON and sys.executable: return sys.executable, None
+    for name in ("python3.13", "python3.12", "python3.11"):
+        found = shutil.which(name)
+        if found and _python_works(found): return found, None
+    return None, "Python 3.11 or newer was not found. Run this launcher with python3.11+ or set PATCHCUE_PYTHON."
+
+
+def _absolute_executable(value):
+    if os.path.isabs(value): return value
+    found = shutil.which(value)
+    if found: return os.path.abspath(found)
+    if os.sep in value or (os.altsep and os.altsep in value): return os.path.abspath(value)
+    return value
+
+
+def spawn_service(python, port, db_path, instance, log_path):
+    env = os.environ.copy()
+    env.update(PATCHCUE_INSTANCE=instance, PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1",
+               PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    log_handle = os.fdopen(fd, "ab", buffering=0)
+    try:
+        options = {"cwd": str(SOURCE_ROOT), "env": env, "stdin": subprocess.DEVNULL,
+                   "stdout": log_handle, "stderr": subprocess.STDOUT, "close_fds": True}
+        if os.name == "posix":
+            options["start_new_session"] = True
+        elif os.name == "nt":
+            creation = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            options["creationflags"] = creation
+        return subprocess.Popen([python, "-B", str(SCRIPT_PATH), "--serve", str(port), str(db_path)], **options)
+    finally:
+        log_handle.close()
+
+
+def browser_candidates(url):
+    candidates = []
+    raw_browser = os.environ.get("BROWSER", "")
+    if raw_browser.strip():
+        try:
+            parts = shlex.split(raw_browser)
+        except ValueError:
+            parts = [raw_browser]
+        if parts:
+            replaced, used = [], False
+            for part in parts:
+                if "%s" in part or "%u" in part:
+                    replaced.append(part.replace("%s", url).replace("%u", url)); used = True
+                else:
+                    replaced.append(part)
+            if not used: replaced.append(url)
+            candidates.append(replaced)
+    for name, prefix in (("xdg-open", []), ("gio", ["open"]), ("x-www-browser", []), ("wslview", [])):
+        path = shutil.which(name)
+        if path: candidates.append([path, *prefix, url])
+    return candidates
+
+
+def open_reader(url):
+    candidates = browser_candidates(url)
+    if not candidates:
+        return False, f"No browser opener was found. Install xdg-utils (xdg-open), set BROWSER, or open {url} manually."
+    failures = []
+    for command in candidates:
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, close_fds=True, start_new_session=(os.name == "posix"))
+        except OSError as exc:
+            failures.append(f"{command[0]}: {exc}"); continue
+        deadline = time.monotonic() + BROWSER_GRACE
+        code = proc.poll()
+        while code is None and time.monotonic() < deadline:
+            time.sleep(0.05); code = proc.poll()
+        if code is None:
+            detach_process(proc); return True, f"Browser opener {command[0]} is running."
+        if code == 0:
+            return True, f"Browser opener {command[0]} accepted the reader URL."
+        failures.append(f"{command[0]} exited with code {code}")
+    detail = "; ".join(failures[-3:]) if failures else "no opener was tried"
+    return False, f"Could not open a browser ({detail}). Open {url} manually."
+
+
+def finish_existing(state_name, state, url, open_browser, args):
+    fields = {"port": args.port, "url": url, "database": state.get("database"),
+              "pid": state.get("pid"), "log": state.get("log")}
+    if not open_browser:
+        emit(state_name, **fields); return 0
+    ok, detail = open_reader(url)
+    if ok:
+        emit(state_name, **fields); return 0
+    emit("browser-failed", service="running", detail=detail, **fields)
+    return 5
+
+
+@contextmanager
+def port_operation(port, timeout):
+    """Serialize launcher-state reads and writes across launcher processes."""
+    import fcntl
+
+    directory = state_directory()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    with (directory / f"operation-{port}.lock").open("a+b") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("The previous launcher operation is still running.")
+                time.sleep(min(0.05, remaining))
+        yield
+
+
+def command_launch(args, db_path):
+    port, url = args.port, f"http://127.0.0.1:{args.port}/"
+    deadline = time.monotonic() + args.timeout
+    kind, info = classify_port(port); state = read_state(port)
+    base = {"port": port, "url": url, "database": str(db_path)}
+    if kind == "patchcue":
+        if state_matches(state, db_path, info):
+            return finish_existing("already-running", state, url, not args.no_open, args)
+        if state and info and state.get("instance") == info.get("instance"):
+            detail = f"Dawnfold is already running on this port for a different database ({state.get('database')}). Use that database or choose another --port."
+        else:
+            detail = "Another Dawnfold service is already using this port outside the current launcher state. Stop it where it was started or choose another --port."
+        emit("instance-conflict", **base, detail=detail); return 1
+    if state and is_our_service(state.get("pid"), port, state):
+        emit("unresponsive", **base, detail="The managed Dawnfold service is not answering. Stop it with --stop and start it again.")
+        return 1
+    if kind == "foreign":
+        if state is not None:
+            remove_state(port)
+        emit("port-in-use", port=port, detail=f"Another service is already listening on 127.0.0.1:{port} ({info}). Dawnfold left it untouched; choose another --port.")
+        return 1
+    if not pidfd_supported():
+        emit("launch-unsupported", port=port, detail="This launcher requires Linux process handles. The foreground Dawnfold reader is available via dawnfold sidebar (or python3 -m patchcue sidebar).")
+        return 1
+    error = check_source()
+    if error:
+        emit("not-installed", port=port, detail=error); return 1
+    python, error = select_python()
+    if error:
+        emit("not-installed", port=port, detail=error); return 1
+    if db_path.exists() and db_path.is_dir():
+        emit("startup-failed", port=port, database=str(db_path), detail="The news database path is a directory, not a SQLite file."); return 1
+    if state is not None: remove_state(port)
+    instance, log_path = secrets.token_hex(16), log_file_for(port)
+    try:
+        proc = spawn_service(python, port, db_path, instance, log_path)
+    except OSError as exc:
+        emit("startup-failed", port=port, database=str(db_path), log=str(log_path), detail=f"Could not start the Python service: {exc}"); return 1
+    identity = proc_start_identity(proc.pid)
+    if identity is None:
+        terminate_child(proc)
+        emit("startup-failed", **base, detail="Could not establish the new service's process identity.")
+        return 1
+    payload = {"port": port, "instance": instance, "database": str(db_path), "url": url,
+               "pid": proc.pid, "log": str(log_path), "python": python, "source": str(SOURCE_ROOT),
+               "launcher": str(SCRIPT_PATH), "started": int(time.time())}
+    payload.update(proc_start=identity["start"], boot_id=identity["boot"])
+    detached = False
+    try:
+        try:
+            write_state(port, payload)
+        except OSError as exc:
+            terminate_child(proc); detached = True
+            emit("startup-failed", port=port, database=str(db_path), detail=f"Could not write launcher state: {exc}"); return 1
+        while True:
+            code = proc.poll()
+            if code is not None:
+                detached = True; remove_state(port)
+                kind_after, info_after = classify_port(port)
+                if kind_after == "patchcue":
+                    emit("instance-conflict", **base, detail="Another Dawnfold service is already using this port."); return 1
+                if kind_after == "foreign":
+                    emit("port-in-use", port=port, detail=f"Another service is listening on 127.0.0.1:{port} ({info_after})."); return 1
+                tail = log_tail(log_path)
+                detail = f"The Dawnfold service exited with code {code} before becoming healthy." + (f" Log: {tail}" if tail else "")
+                emit("startup-failed", **base, log=str(log_path), detail=detail); return 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0: break
+            health = query_health(port, timeout=max(0.05, min(HEALTH_TIMEOUT, remaining)))
+            if health["kind"] == "patchcue" and health.get("instance") == instance:
+                payload["ready"] = int(time.time())
+                try:
+                    write_state(port, payload)
+                except OSError:
+                    pass
+                detached = True; detach_process(proc)
+                return finish_existing("ready", payload, url, not args.no_open, args)
+            if health["kind"] in ("patchcue", "foreign"):
+                terminate_child(proc); detached = True; remove_state(port)
+                if health["kind"] == "patchcue":
+                    emit("instance-conflict", **base, detail="Another Dawnfold service answered while Dawnfold was starting.")
+                else:
+                    emit("port-in-use", port=port, detail=f"Another service answered on 127.0.0.1:{port} while Dawnfold was starting. Dawnfold left it untouched; choose another --port.")
+                return 1
+            remaining = deadline - time.monotonic()
+            if remaining <= 0: break
+            time.sleep(min(POLL_INTERVAL, remaining))
+        tail = log_tail(log_path)
+        terminate_child(proc); detached = True; remove_state(port)
+        detail = f"The local news service did not answer /api/health within {args.timeout:g} seconds." + (f" Log: {tail}" if tail else "")
+        emit("health-timeout", **base, log=str(log_path), detail=detail); return 1
+    finally:
+        if not detached:
+            terminate_child(proc); remove_state(port)
+
+
+def command_status(args):
+    port, url = args.port, f"http://127.0.0.1:{args.port}/"
+    state, (kind, info) = read_state(port), classify_port(port)
+    if kind == "patchcue":
+        instance = info.get("instance")
+        if state and instance and state.get("instance") == instance:
+            emit("running", port=port, url=url, database=state.get("database"), pid=state.get("pid"), log=state.get("log")); return 0
+        emit("instance-conflict", port=port, detail="Another Dawnfold service is listening on this port outside the current launcher state."); return 1
+    if state and is_our_service(state.get("pid"), port, state):
+        emit("unresponsive", port=port, pid=state["pid"], log=state.get("log"),
+             detail="The managed Dawnfold service is not answering. Use --stop to recover it.")
+        return 1
+    if kind == "foreign":
+        emit("port-in-use", port=port, detail=f"Another service is listening on 127.0.0.1:{port} ({info})."); return 1
+    detail = None
+    if state is not None:
+        pid = state.get("pid")
+        detail = f"Launcher state records pid {pid}, but the port is not answering." if _valid_pid(pid) and pid_alive(pid) else "Stale launcher state was found; the service is not running."
+    emit("not-running", port=port, detail=detail); return 1
+
+
+def _stop_or_report(pid, port, state, failure_detail):
+    try:
+        stopped = _stop_owned_process(pid, port, state)
+    except PidfdUnavailable as exc:
+        emit("stop-failed", port=port, pid=pid,
+             detail=f"Safe process stop is unsupported because {exc} The process was left running.")
+        return False
+    except OSError:
+        stopped = False
+    if not stopped:
+        emit("stop-failed", port=port, pid=pid, detail=failure_detail)
+        return False
+    return True
+
+
+def command_stop(args):
+    port = args.port
+    state, (kind, info) = read_state(port), classify_port(port)
+    if kind == "foreign" and not (state and is_our_service(state.get("pid"), port, state)):
+        emit("port-in-use", port=port, detail=f"Another service is listening on 127.0.0.1:{port} ({info}). Dawnfold did not touch it.")
+        return 1
+    if kind == "patchcue":
+        instance = info.get("instance")
+        if not state or not instance or state.get("instance") != instance:
+            emit("instance-conflict", port=port, detail="The Dawnfold service on this port was not started from this launcher state; it was left running."); return 1
+        pid = state.get("pid")
+        if not _valid_pid(pid):
+            emit("stop-failed", port=port, detail="Launcher state does not contain a valid process id."); return 1
+        if pid_alive(pid):
+            if not is_our_service(pid, port, state):
+                emit("instance-conflict", port=port, pid=pid, detail="The recorded process id does not match Dawnfold service ownership on this port; it was left running."); return 1
+            if not _stop_or_report(pid, port, state, "Dawnfold did not stop in time and may still be running."):
+                return 1
+        if not wait_until(lambda: not tcp_reachable(port, 0.2), 3.0):
+            emit("stop-failed", port=port, pid=pid, detail="The recorded process stopped, but the port is still held by another listener."); return 1
+        remove_state(port); emit("stopped", port=port, pid=pid); return 0
+    if state is not None:
+        pid = state.get("pid")
+        if _valid_pid(pid) and pid_alive(pid) and is_our_service(pid, port, state):
+            if not _stop_or_report(pid, port, state, "A recorded Dawnfold process did not stop in time."): return 1
+            remove_state(port)
+            emit("stopped", port=port, pid=pid, detail="Stopped a managed Dawnfold process that was not answering on the port."); return 0
+        remove_state(port)
+    emit("not-running", port=port); return 0
+
+
+def desktop_exec_arg(arg, executable=False):
+    if not arg: raise ValueError("empty Exec argument")
+    if executable and "=" in arg: raise ValueError("the executable program path in Exec must not contain '='")
+    if any(ord(ch) < 32 for ch in arg): raise ValueError("control characters cannot be written to a desktop Exec line")
+    needs_quote = any(ch in ' \t"\'\\><~|&;$*?#()`' for ch in arg)
+    escaped = []
+    for ch in arg:
+        if ch == "%": escaped.append("%%")
+        elif ch in ('"', "`", "$", "\\"): escaped.append("\\" + ch)
+        else: escaped.append(ch)
+    text = "".join(escaped)
+    if needs_quote: text = '"' + text + '"'
+    return text.replace("\\", "\\\\")
+
+
+def command_install_desktop():
+    error = check_source()
+    if error:
+        emit("not-installed", detail=error); return 1
+    template_path = SCRIPT_PATH.parent / DESKTOP_NAME
+    try:
+        template = template_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        emit("not-installed", detail=f"Desktop template {template_path} could not be read: {exc}"); return 1
+    interpreter, error = select_python()
+    if error:
+        emit("not-installed", detail=error); return 1
+    interpreter = _absolute_executable(interpreter)
+    try:
+        exec_line = "Exec=" + " ".join((desktop_exec_arg(interpreter, executable=True), desktop_exec_arg(str(SCRIPT_PATH))))
+    except ValueError as exc:
+        emit("desktop-conflict", detail=str(exc)); return 1
+    target = installed_desktop_path()
+    if target.exists():
+        try:
+            existing = target.read_text(encoding="utf-8")
+        except OSError as exc:
+            emit("desktop-conflict", entry=str(target), detail=f"Existing file could not be read: {exc}"); return 1
+        if MANAGED_MARKER not in existing:
+            emit("desktop-conflict", entry=str(target), detail="An existing desktop entry was not installed by this launcher; it was left in place."); return 1
+    output, replaced = [], False
+    for line in template.splitlines():
+        if line.startswith("Exec="):
+            output.append(exec_line); replaced = True
+        elif line.startswith("TryExec=") or line.startswith("X-PatchCue-Managed="):
+            continue
+        else:
+            output.append(line)
+    if not replaced: output.insert(1, exec_line)
+    if MANAGED_MARKER not in output: output.append(MANAGED_MARKER)
+    content = "\n".join(output) + "\n"
+    temp = target.parent / f".{DESKTOP_NAME}.{os.getpid()}.tmp"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        try:
+            os.chmod(temp, 0o644)
+        except OSError:
+            pass
+        os.replace(temp, target)
+    except OSError as exc:
+        try:
+            if temp.exists(): temp.unlink()
+        except OSError:
+            pass
+        emit("desktop-conflict", entry=str(target), detail=f"Could not write the desktop entry: {exc}"); return 1
+    emit("desktop-installed", entry=str(target), command=exec_line, launcher=str(SCRIPT_PATH), python=interpreter); return 0
+
+
+def command_uninstall_desktop():
+    target = installed_desktop_path()
+    if not target.exists():
+        emit("desktop-not-installed", entry=str(target)); return 0
+    try:
+        existing = target.read_text(encoding="utf-8")
+    except OSError as exc:
+        emit("desktop-conflict", entry=str(target), detail=f"Could not read the desktop entry: {exc}"); return 1
+    if MANAGED_MARKER not in existing:
+        emit("desktop-conflict", entry=str(target), detail="The existing desktop entry was not installed by this launcher; it was left in place."); return 1
+    try:
+        target.unlink()
+    except OSError as exc:
+        emit("desktop-conflict", entry=str(target), detail=f"Could not remove the desktop entry: {exc}"); return 1
+    emit("desktop-removed", entry=str(target)); return 0
+
+
+def port_number(value):
+    try:
+        port = int(value)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535: raise argparse.ArgumentTypeError("PORT must be an integer from 1 to 65535")
+    if port == 80:
+        raise argparse.ArgumentTypeError("Choose a port other than 80 because the local reader requires an explicit port in browser requests.")
+    return port
+
+
+def positive_timeout(value):
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = 0
+    if not 0 < seconds <= 300: raise argparse.ArgumentTypeError("SECONDS must be greater than 0 and at most 300")
+    return seconds
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog=APP, description="Start or reuse the local Dawnfold loopback service for the chosen user data directory, then open its browser reader.")
+    parser.add_argument("--port", type=port_number, default=DEFAULT_PORT, metavar="PORT", help="loopback TCP port (default: 8765)")
+    parser.add_argument("--news-db", metavar="FILE", help="SQLite database file (default: $XDG_DATA_HOME/PatchCue/news.sqlite3)")
+    parser.add_argument("--timeout", type=positive_timeout, default=DEFAULT_TIMEOUT, metavar="SECONDS", help="maximum seconds to wait for service health (default: 10)")
+    parser.add_argument("--no-open", action="store_true", help="do not open the browser reader")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--status", action="store_true", help="print explicit state for PORT")
+    action.add_argument("--stop", action="store_true", help="stop the managed service on PORT")
+    action.add_argument("--install-desktop", action="store_true", help="install the per-user XDG application entry")
+    action.add_argument("--uninstall-desktop", action="store_true", help="remove the per-user XDG application entry installed by this launcher")
+    return parser
+
+
+def run_service(port, database):
+    # Do not bind before the launcher has atomically recorded this process.
+    instance = os.environ.get("PATCHCUE_INSTANCE")
+
+    def registered():
+        state = read_state(port)
+        return (instance and state and state.get("pid") == os.getpid()
+                and state["instance"] == instance)
+
+    if not wait_until(registered, DEFAULT_TIMEOUT):
+        print(f"{APP}: the launcher did not register this service", file=sys.stderr)
+        return 1
+
+    sys.path.insert(0, str(SOURCE_ROOT))
+    try:
+        from patchcue.sidebar import create_server
+    except Exception as exc:
+        print(f"{APP}: could not import patchcue.sidebar: {exc}", file=sys.stderr, flush=True); return 1
+    try:
+        server = create_server(database, port)
+    except Exception as exc:
+        print(f"{APP}: could not start service on 127.0.0.1:{port}: {exc}", file=sys.stderr, flush=True); return 1
+
+    def stop(*_):
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGINT, stop)
+    except (ValueError, OSError):
+        pass
+    try:
+        server.serve_forever(poll_interval=0.2)
+    finally:
+        server.server_close()
+    return 0
+
+
+def main(argv=None):
+    configure_stdio()
+    arguments = sys.argv[1:] if argv is None else list(argv)
+    if arguments[:1] == ["--serve"]:
+        try:
+            port, database = port_number(arguments[1]), arguments[2]
+        except (IndexError, argparse.ArgumentTypeError):
+            print(f"{APP}: invalid internal serve arguments", file=sys.stderr); return 2
+        return run_service(port, database)
+    parser = build_parser()
+    args = parser.parse_args(arguments)
+    if args.news_db is not None and not args.news_db.strip(): parser.error("--news-db must not be empty")
+    try:
+        if args.install_desktop: return command_install_desktop()
+        if args.uninstall_desktop: return command_uninstall_desktop()
+        with port_operation(args.port, args.timeout):
+            if args.status:
+                return command_status(args)
+            if args.stop:
+                return command_stop(args)
+            return command_launch(args, resolve_database(args.news_db))
+    except TimeoutError as exc:
+        emit("busy", port=args.port, detail=str(exc))
+        return 1
+    except KeyboardInterrupt:
+        print(f"{APP}: interrupted", file=sys.stderr); return 130
+    except (OSError, ValueError, RuntimeError) as exc:
+        fields = {"detail": f"Invalid path or file system error: {exc}"}
+        if not (args.install_desktop or args.uninstall_desktop):
+            fields = {"port": args.port, **fields}
+        emit("startup-failed", **fields); return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

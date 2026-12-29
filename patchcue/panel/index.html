@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en" data-theme="receipt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Dawnfold — A personal newspaper">
+  <meta name="application-name" content="Dawnfold">
+  <title>Dawnfold — A personal newspaper</title>
+  <link rel="stylesheet" href="/layout.css">
+  <link rel="stylesheet" href="/receipt.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <main id="main" tabindex="-1">
+    <section class="receipt" aria-labelledby="heading">
+      <header class="toolbar">
+        <nav aria-label="Reading">
+          <button type="button" id="today-tab" aria-current="page">Today</button>
+          <button type="button" id="saved-tab">Saved<span id="saved-count"></span></button>
+          <button type="button" id="search-tab">Search</button>
+        </nav>
+        <div class="toolbar-actions">
+          <button type="button" id="refresh" class="refresh" disabled><span class="refresh-icon" aria-hidden="true">↻</span> <span id="refresh-label">Refresh</span></button>
+          <button type="button" id="settings" aria-label="Reading settings" disabled>Settings</button>
+          <button type="button" id="desktop-collapse" aria-label="Collapse receipt" title="Collapse receipt" hidden>›</button>
+        </div>
+      </header>
+      <header class="masthead">
+        <div class="print-brand">
+          <div class="coffee" aria-hidden="true"><span class="saucer"></span><span class="handle"></span><span class="cup"></span></div>
+          <h1>DAWNFOLD</h1>
+          <p class="tagline">A personal newspaper</p>
+        </div>
+        <h2 id="heading" tabindex="-1">Daily Edition</h2>
+        <dl class="slip" id="edition-meta">
+          <div><dt>Date</dt><dd><time id="issue-date">—</time></dd></div>
+          <div><dt>Time</dt><dd><time id="issue-time">—</time></dd></div>
+        </dl>
+        <div class="column-head">
+          <span>No.</span><span>Story</span><span id="issue-count" role="status"></span>
+        </div>
+      </header>
+
+      <section class="archive-search" id="archive-search" aria-label="Article search" hidden>
+        <form id="search-form">
+          <div class="search-field">
+            <input id="search-query" type="search" aria-label="Search the article archive" placeholder="Title or keyword" maxlength="200">
+            <button type="submit" class="outline" id="search-submit">Find</button>
+          </div>
+          <details class="search-filters">
+            <summary>Filters</summary>
+            <div>
+              <label>Topic <select id="search-topic"><option value="">Any topic</option></select></label>
+              <label>Source <select id="search-source"><option value="">Any source</option></select></label>
+              <label>Published <select id="search-days">
+                <option value="0">Any time</option>
+                <option value="7">Past week</option>
+                <option value="30">Past month</option>
+                <option value="90">Past 90 days</option>
+              </select></label>
+            </div>
+          </details>
+        </form>
+        <p id="search-status" role="status"></p>
+      </section>
+
+      <div id="notice" class="notice" role="status" hidden>
+        <span id="notice-text"></span>
+        <button type="button" id="undo" hidden>Undo</button>
+      </div>
+      <div class="state" id="empty" role="status">
+        <h2 id="empty-title">Preparing your edition</h2>
+        <p id="empty-note">Connecting to Dawnfold on this device.</p>
+        <button type="button" id="empty-action" hidden></button>
+      </div>
+
+      <ol id="stories" class="stories" aria-label="Stories"></ol>
+      <button id="search-more" class="outline archive-more" type="button" hidden>More results</button>
+
+      <footer class="receipt-footer" id="receipt-footer" hidden>
+        <p><a href="/desk" target="_blank" rel="noopener">Open the full-size archive</a></p>
+        <button type="button" id="export-edition" class="outline">Download offline summaries</button>
+        <details id="skipped-stories" hidden>
+          <summary>Skipped stories</summary>
+          <ul id="skipped-list" class="connection-list"></ul>
+        </details>
+        <details id="health">
+          <summary id="health-summary">Sources</summary>
+          <ul id="health-list"></ul>
+        </details>
+        <form class="personal-note" id="note-form">
+          <label for="personal-note">Personal note</label>
+          <textarea id="personal-note" rows="3" maxlength="4000" placeholder="Something to remember…"></textarea>
+          <div class="note-actions">
+            <span id="note-status" role="status">Only on this device</span>
+            <button type="submit" id="save-note" disabled>Save note</button>
+          </div>
+        </form>
+      </footer>
+    </section>
+  </main>
+
+  <dialog id="preferences" aria-labelledby="preferences-heading">
+    <form id="settings-form">
+      <header class="dialog-header">
+        <h2 id="preferences-heading">Reading settings</h2>
+        <button type="button" id="close-preferences" aria-label="Close settings">×</button>
+      </header>
+      <p id="settings-error" role="alert" hidden></p>
+      <fieldset class="exploration" id="exploration">
+        <legend><label for="explore">Exploration level</label></legend>
+        <input type="range" id="explore" min="0" max="3" step="1" value="1" aria-describedby="explore-note">
+        <div class="scale" aria-hidden="true"><span>Off</span><span>Light</span><span>Medium</span><span>High</span></div>
+        <p id="explore-note"></p>
+        <div class="explore-preview" id="explore-preview" hidden>
+          <p id="explore-preview-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <ol id="explore-preview-list" class="explore-preview-list" aria-label="Proposed stories"></ol>
+          <p class="explore-preview-note">Preview only. Uses your saved settings with this exploration level; other unsaved changes are not included. Save settings to apply.</p>
+        </div>
+      </fieldset>
+      <fieldset><legend>Followed topics</legend><div id="topics" class="chips"></div></fieldset>
+      <details class="settings-section" id="keyword-settings">
+        <summary>Follow specific interests</summary>
+        <p>Give matching stories priority in Today. Use a city, person, organization or phrase.</p>
+        <label for="keywords">One per line · up to 12</label>
+        <textarea id="keywords" rows="3" maxlength="732" placeholder="Public transit&#10;Space exploration"></textarea>
+      </details>
+      <div id="reduced-topics" class="chips" hidden></div>
+      <details class="settings-section" id="assistant-settings">
+        <summary>Connected assistants &amp; projects</summary>
+        <p>Connect an assistant for a specific folder. Dawnfold keeps topic and activity signals on this device.</p>
+        <div class="connection-fields">
+          <label>Assistant <select id="assistant-host">
+            <option value="opencode">OpenCode</option><option value="codex">Codex</option>
+            <option value="claude">Claude Code</option>
+          </select></label>
+          <label>Project folder <input id="assistant-folder" type="text" maxlength="1000" placeholder="Absolute folder path"></label>
+          <label>Project name (optional) <input id="assistant-label" type="text" maxlength="80"></label>
+        </div>
+        <div class="connection-actions">
+          <button type="button" class="outline" id="connect-assistant">Connect folder</button>
+          <button type="button" class="outline" id="sync-assistants">Sync now</button>
+        </div>
+        <p id="assistant-status" role="status" hidden></p>
+        <ul id="assistant-list" class="connection-list"></ul>
+        <label class="connection-opt-in"><input type="checkbox" id="personalize-activity"> Use project and recurring topics in Today</label>
+        <p id="recurring-interests" hidden></p>
+        <ul id="project-list" class="connection-list" aria-label="Project activity"></ul>
+      </details>
+      <details class="settings-section">
+        <summary>Find topics in a conversation</summary>
+        <p>Dawnfold reads the messages you select on this device. You can review the suggested topics before following them. Your messages are discarded after analysis.</p>
+        <label for="chat-source">Conversation format</label>
+        <select id="chat-source">
+          <option value="text">My messages or DeepSeek paste</option>
+          <option value="codex">Codex JSONL</option>
+          <option value="claude">Claude Code JSONL</option>
+          <option value="opencode">OpenCode JSON</option>
+          <option value="dsh">DeepSeek Harness session.v4.jsonl</option>
+          <option value="work">Generic JSONL</option>
+        </select>
+        <label for="chat-file">Choose a local file</label>
+        <input type="file" id="chat-file" accept=".json,.jsonl,.txt">
+        <label for="chat-text">Or paste your messages</label>
+        <textarea id="chat-text" rows="3" maxlength="250000" placeholder="I want to keep up with public transit and housing."></textarea>
+        <button type="button" id="interpret" class="outline">Suggest topics</button>
+        <p id="suggestion-note" role="status" hidden></p>
+        <div id="suggestions" class="chips"></div>
+      </details>
+      <details class="settings-section"><summary>Muted topics</summary><div id="muted" class="chips"></div></details>
+      <details class="settings-section">
+        <summary>Manage sources</summary>
+        <div id="sources" class="sources-list"></div>
+      </details>
+      <details class="settings-section">
+        <summary>Take today’s edition with you</summary>
+        <p>Save the stories and links for another reader. Your notes, interests and conversation history stay here.</p>
+        <a href="/api/edition" download="Dawnfold.json">Download edition as JSON</a>
+      </details>
+      <details class="settings-section" id="backup-settings">
+        <summary>Backups &amp; recovery</summary>
+        <p>Keep a local copy of your reading history, notes, settings and connected folders.</p>
+        <button type="button" class="outline" id="backup-now">Create backup</button>
+        <p id="backup-status" role="status"></p>
+        <ul id="backup-list" class="connection-list"></ul>
+      </details>
+      <footer class="dialog-footer"><button class="solid" id="apply-settings" type="submit">Save settings</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="restore-dialog" aria-labelledby="restore-title">
+    <div class="options-body">
+      <h2 id="restore-title">Restore this backup?</h2>
+      <p id="restore-name"></p>
+      <p>Settings, notes and project connections will return to this version. Dawnfold saves your current data first.</p>
+      <p id="restore-error" role="alert" hidden></p>
+      <div class="connection-actions">
+        <button type="button" class="outline" id="cancel-restore">Cancel</button>
+        <button type="button" class="solid" id="confirm-restore">Restore</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="story-options" aria-labelledby="options-title">
+    <div class="options-body">
+      <header class="dialog-header">
+        <h2 id="options-title"></h2>
+        <button type="button" id="close-options" aria-label="Close story options">×</button>
+      </header>
+      <p id="options-reason"></p>
+      <p id="options-error" role="alert" hidden></p>
+      <div class="option-actions">
+        <button type="button" class="outline" id="mark-reading"></button>
+        <button type="button" class="outline" id="follow-topic"></button>
+        <button type="button" class="outline" id="less-topic"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <template id="story-template">
+    <li class="story">
+      <article>
+        <div class="story-index" aria-hidden="true"></div>
+        <div class="story-body">
+          <div class="metadata"><span class="topic"></span><span class="publisher"></span><time></time></div>
+          <h3><a class="story-title" target="_blank" rel="noopener noreferrer"></a></h3>
+          <p class="summary"></p>
+          <p class="reason"></p>
+          <details class="coverage" hidden><summary>More coverage</summary><ul></ul></details>
+          <div class="story-actions">
+            <a class="original" target="_blank" rel="noopener noreferrer"></a>
+            <button type="button" data-action="save">Save</button>
+            <button type="button" data-action="hide">Skip</button>
+            <button type="button" data-action="options" aria-label="Story options">···</button>
+          </div>
+        </div>
+      </article>
+    </li>
+  </template>
+</body>
+</html>

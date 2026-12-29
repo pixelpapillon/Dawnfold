@@ -1,0 +1,75 @@
+{
+  "synthetic": true,
+  "events": [
+    {
+      "kind": "release",
+      "project": "vite",
+      "version": "4.1.0",
+      "updated": "2026-06-11T18:30:00Z",
+      "text": "Server-side rendering: SSR module transform changes"
+    },
+    {
+      "kind": "release",
+      "project": "vite",
+      "version": "4.1.1",
+      "updated": "2026-06-12T04:30:00Z",
+      "text": "HMR hot reload fix"
+    },
+    {
+      "kind": "release",
+      "project": "vite",
+      "version": "4.1.1",
+      "updated": "2026-06-12T04:30:00Z",
+      "text": "HMR mirror"
+    },
+    {
+      "kind": "issue",
+      "project": "playwright",
+      "number": 120,
+      "updated": "2026-06-11T22:00:00Z",
+      "text": "WebKit timeout during retries"
+    },
+    {
+      "kind": "guide",
+      "project": "vitest",
+      "number": 990,
+      "updated": "2026-06-09T08:00:00Z",
+      "text": "SSR testing migration examples"
+    },
+    {
+      "kind": "release",
+      "project": "codex",
+      "version": "0.50.1",
+      "updated": "2026-06-02T10:00:00Z",
+      "text": "MCP connection lifecycle"
+    },
+    {
+      "kind": "advisory",
+      "project": "vitest",
+      "id": "GHSA-demo-test-only",
+      "severity": "high",
+      "reviewed": true,
+      "updated": "2026-06-11T11:00:00Z",
+      "ranges": [
+        {
+          "affected": ">= 1.0.0, < 1.1.2",
+          "fixed": "1.1.2"
+        }
+      ]
+    },
+    {
+      "kind": "release",
+      "project": "nextjs",
+      "version": "16.0.1",
+      "updated": "2026-06-12T02:00:00Z",
+      "text": "New router general availability"
+    },
+    {
+      "kind": "release",
+      "project": "vite",
+      "version": "4.0.1",
+      "updated": "2026-02-10T10:15:00Z",
+      "text": "SSR update."
+    }
+  ]
+}

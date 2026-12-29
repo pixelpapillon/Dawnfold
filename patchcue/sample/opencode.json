@@ -1,0 +1,21 @@
+{
+  "info": {
+    "id": "demo"
+  },
+  "messages": [
+    {
+      "type": "user",
+      "text": "Investigate Codex MCP integrations",
+      "time": {
+        "created": 1780920000000
+      }
+    },
+    {
+      "type": "assistant",
+      "text": "Vite HMR",
+      "time": {
+        "created": 1781092800000
+      }
+    }
+  ]
+}

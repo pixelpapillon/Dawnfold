@@ -1,0 +1,5 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Investigate Vite HMR cache",
+  "cwd": "/fictional/workspace"
+}

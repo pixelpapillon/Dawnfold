@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Dawnfold
+GenericName=A personal newspaper
+Comment=Start the local Dawnfold news service and open the browser reader
+Exec=python3 /path/to/patchcue/platforms/linux/patchcue-news
+Icon=applications-internet
+Terminal=false
+Categories=Network;Feed;
+Keywords=news;reader;receipt;rss;dawnfold;
+StartupNotify=false
