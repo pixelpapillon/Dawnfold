@@ -25,6 +25,9 @@ const layoutKey = "patchcue.storyLayouts";
 const fontSizes = ["small", "standard", "large"];
 const isDesktop = location.pathname === "/desktop";
 if (isDesktop) document.documentElement.setAttribute("data-desktop", "");
+const desktopHost = isDesktop ? window.chrome?.webview : null;
+const nativeSetup = desktopHost && (window.dawnfoldWindows === true ||
+  document.documentElement.hasAttribute("data-macos"));
 let persistedFontSize = "standard";
 let persistedAppearance = "receipt";
 let persistedLayouts = readLayouts();
@@ -611,8 +614,8 @@ async function load(force = false, read = false) {
     }
     if (force) {
       const sources = Object.values(state.health);
-      message = sources.some((source) => source.status === "ok") ? "Edition refreshed."
-        : sources.length ? "Sources are unavailable. Any recent cached stories are still readable." : "";
+      message = sources.length && sources.every((source) => source.status === "error")
+        ? "Sources are unavailable. Any recent cached stories are still readable." : "";
     }
   } catch (error) {
     connectionError = describeError(error);
@@ -764,11 +767,11 @@ async function changeConnection(payload) {
   }
 }
 
-const welcomeKey = "patchcue.macWelcome";
+const welcomeKey = window.dawnfoldWindows === true ? "patchcue.windowsWelcome" : "patchcue.macWelcome";
 let welcomeShown = false;
 
 function showWelcome() {
-  if (welcomeShown || !state || busy || !document.documentElement.hasAttribute("data-macos")) return;
+  if (welcomeShown || !state || busy || !nativeSetup) return;
   if (state.connections?.length || state.readingModel?.provider !== "off" ||
       state.saved?.length || state.opened?.length || document.querySelector("dialog[open]")) return;
   welcomeShown = true;
@@ -1396,10 +1399,9 @@ async function checkDay() {
     )) render();
   }
 }
-const desktopHost = isDesktop ? window.chrome?.webview : null;
 if (desktopHost) {
-  // Establish a focus target before the collapsed Mac panel becomes key.
-  if (document.documentElement.hasAttribute("data-macos")) {
+  // Give the native WebView a focus target before its panel becomes active.
+  if (nativeSetup) {
     $("main").focus({ preventScroll: true });
     $("choose-project").hidden = false;
     $("choose-project").addEventListener("click", () => desktopHost.postMessage("choose-project"));

@@ -692,7 +692,8 @@ function Test-MigrationScenario {
     $newOutput = Join-Path $scenarioRoot 'out-new'
     New-Item -ItemType Directory -Force -Path $dataDir,$programsMenuDir,$desktopDir,$startupDir,$oldOutput,$newOutput | Out-Null
     New-Stage -Path $oldStage -Marker 'synthetic-old-build-0.2.0'
-    New-Stage -Path $newStage -Marker 'synthetic-new-build-0.3.0' -RealPackage
+    $newMarker = "synthetic-new-build-$script:DesktopVersion"
+    New-Stage -Path $newStage -Marker $newMarker -RealPackage
 
     $safeName = $Name -replace '[^A-Za-z0-9]', ''
     $appId = 'PatchCue.SetupTest.' + $safeName + '.' + $script:RunId
@@ -719,14 +720,14 @@ function Test-MigrationScenario {
     [System.IO.File]::WriteAllText($bootstrapper, 'synthetic bootstrapper placeholder')
 
     $oldInstaller = Join-Path $oldOutput 'PatchCue-Setup-0.2.0-x64.exe'
-    $newInstaller = Join-Path $newOutput 'Dawnfold-Setup-0.3.0-x64.exe'
+    $newInstaller = Join-Path $newOutput ("Dawnfold-Setup-{0}-x64.exe" -f $script:DesktopVersion)
     Invoke-Iscc -Compiler $Compiler -Script $oldScript -Defines @{
         Version = '0.2.0'; Stage = $oldStage; Bootstrapper = $bootstrapper; Output = $oldOutput
     }
     Invoke-Iscc -Compiler $Compiler -Script $newScript -Defines @{
-        Version = '0.3.0'; Stage = $newStage; Bootstrapper = $bootstrapper; Output = $newOutput
+        Version = $script:DesktopVersion; Stage = $newStage; Bootstrapper = $bootstrapper; Output = $newOutput
     }
-    Add-Result ((Test-Path -LiteralPath $oldInstaller) -and (Test-Path -LiteralPath $newInstaller)) ("[{0}] ISCC produced synthetic baseline 0.2.0 and current 0.3.0 installers" -f $Name)
+    Add-Result ((Test-Path -LiteralPath $oldInstaller) -and (Test-Path -LiteralPath $newInstaller)) ("[{0}] ISCC produced synthetic baseline 0.2.0 and current {1} installers" -f $Name, $script:DesktopVersion)
     if (-not ((Test-Path -LiteralPath $oldInstaller) -and (Test-Path -LiteralPath $newInstaller))) { return }
     $oldInfo = (Get-Item -LiteralPath $oldInstaller).VersionInfo
     $newInfo = (Get-Item -LiteralPath $newInstaller).VersionInfo
@@ -806,7 +807,7 @@ function Test-MigrationScenario {
 
         # Mirror Updates.Install: silent, no /TASKS, no /DIR, no interactive wizard.
         $newCode = Invoke-SetupProcess -FilePath $newInstaller -Arguments @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
-        Add-Result ($newCode -eq 0) ("[{0}] synthetic 0.3.0 upgrade exits 0 (got {1})" -f $Name, $newCode)
+        Add-Result ($newCode -eq 0) ("[{0}] synthetic {2} upgrade exits 0 (got {1})" -f $Name, $newCode, $script:DesktopVersion)
 
         if ($holder) {
             Set-Content -LiteralPath $releaseFile -Value 'release'
@@ -821,8 +822,8 @@ function Test-MigrationScenario {
 
         $installedNew = if (Test-Path -LiteralPath $exePath) { Read-Text $exePath } else { '' }
         $installedVersion = if (Test-Path -LiteralPath $versionPath) { Read-Text $versionPath } else { '' }
-        Add-Result ($installedNew -eq 'synthetic-new-build-0.3.0') ("[{0}] 0.3.0 app files replace the old build at the expected directory" -f $Name)
-        Add-Result ($installedVersion -eq 'synthetic-new-build-0.3.0') ("[{0}] version marker is 0.3.0 after the upgrade" -f $Name)
+        Add-Result ($installedNew -eq $newMarker) ("[{0}] New app files replace the old build at the expected directory" -f $Name)
+        Add-Result ($installedVersion -eq $newMarker) ("[{0}] version marker matches the new build after the upgrade" -f $Name)
         if ($CustomDir) {
             Add-Result (-not (Test-Path -LiteralPath $defaultExePath)) ("[{0}] silent upgrade kept the custom install directory" -f $Name)
         }
@@ -863,9 +864,9 @@ function Test-MigrationScenario {
             $walFlag = if ($LiveWal) { '1' } else { '0' }
             try {
                 $verifyOutput = Invoke-HostPython -ScriptPath $verifyScript -Arguments @($programsDir, $dbPath, $walFlag)
-                Add-Result $true ("[{0}] installed 0.3.0 lists and restores the migrated pre-install backup ({1})" -f $Name, ($verifyOutput.Trim()))
+                Add-Result $true ("[{0}] new installation lists and restores the migrated pre-install backup ({1})" -f $Name, ($verifyOutput.Trim()))
             } catch {
-                Add-Result $false ("[{0}] installed 0.3.0 could not list and restore the pre-install backup: {1}" -f $Name, $_.Exception.Message)
+                Add-Result $false ("[{0}] new installation could not list and restore the pre-install backup: {1}" -f $Name, $_.Exception.Message)
             }
         }
 
@@ -971,6 +972,9 @@ $localNewsText = Read-Text $localNews
 $updatesText = Read-Text $updates
 $visibleIdentityText = Read-Text $visibleIdentity
 $desktopProjectText = Read-Text $desktopProject
+$script:DesktopVersion = ([xml]$desktopProjectText).Project.PropertyGroup.Version
+$pythonVersion = [regex]::Match((Read-Text (Join-Path $root 'patchcue/__init__.py')),
+    '(?m)^__version__ = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
 
 Add-Result ($iss -match '(?m)^AppId=PatchCue\.News[ \t\r]*$') 'PatchCue.iss keeps the stable AppId=PatchCue.News'
 Add-Result ($iss -match '(?m)^DefaultDirName=\{localappdata\}\\Programs\\PatchCue[ \t\r]*$') 'DefaultDirName stays under the per-user LocalAppData Programs directory'
@@ -1027,7 +1031,9 @@ Add-Result ($desktopWindowText.Contains('Text = VisibleIdentity.WindowTitle') -a
 Add-Result ($desktopWindowText.Contains('menu.Items.Add(VisibleIdentity.Exit')) 'Sidebar context menu exits Dawnfold'
 Add-Result ($desktopWindowText.Contains('VisibleIdentity.UpdatePrompt')) 'Update confirmation prompt uses Dawnfold'
 Add-Result ($desktopWindowText -notmatch '"PatchCue News"|"Exit PatchCue"|restart PatchCue') 'Desktop window has no old PatchCue News visible labels'
-Add-Result ($desktopWindowText.Contains('"PatchCue", "WebView2"')) 'WebView2 user-data path stays under the PatchCue data directory'
+Add-Result ($desktopWindowText.Contains('Path.Combine(profileDirectory, "WebView2")') -and
+    $programText.Contains('"PatchCue")') -and $programText.Contains('database + ".dawnfold-desktop"')) `
+    'WebView2 keeps the installed data directory and isolates an explicit news database'
 Add-Result ($receiptTabText.Contains('AccessibleName = VisibleIdentity.OpenTab') -and $receiptTabText.Contains('AccessibleDescription = VisibleIdentity.Tagline')) 'Receipt tab accessibility labels use Dawnfold and its tagline'
 Add-Result ($receiptTabText.Contains('graphics.DrawString(VisibleIdentity.TabLabel,')) 'Receipt tab paints the Dawnfold label'
 Add-Result ($receiptTabText -notmatch 'P A T C H C U E|Open PatchCue') 'Receipt tab no longer paints the old PatchCue label'
@@ -1038,7 +1044,8 @@ Add-Result ($localNewsText.Contains('"patchcue", "__main__.py"')) 'Desktop sourc
 Add-Result ($updatesText.Contains('"PatchCue", "releases"') -and $updatesText.Contains('"*-Setup-*-x64.exe"') -and $updatesText.Contains('release.pub') -and $updatesText.Contains('release-source.txt')) 'Update channel retains the trusted key and accepts both product generations'
 Add-Result ($updatesText.Contains('"Dawnfold could not start the verified installer."') -and $updatesText -notmatch '"PatchCue could not start') 'Update installer error uses Dawnfold'
 Add-Result ($updatesText.Contains('"https://api.github.com/repos/') -and $updatesText.Contains('"https://github.com/')) 'Update release URLs are unchanged'
-Add-Result ($desktopProjectText -match '<Version>0\.3\.0</Version>' -and $desktopProjectText -notmatch '<(?:AssemblyName|RootNamespace)>') 'Desktop project keeps its version and default PatchCue.Desktop assembly/namespace names'
+Add-Result ($script:DesktopVersion -and $script:DesktopVersion -eq $pythonVersion -and
+    $desktopProjectText -notmatch '<(?:AssemblyName|RootNamespace)>') 'Desktop version matches the Python release and preserves the PatchCue.Desktop assembly identity'
 Add-Result ($desktopProjectText.Contains('<AssemblyTitle>Dawnfold</AssemblyTitle>') -and $desktopProjectText.Contains('<Product>Dawnfold</Product>') -and $desktopProjectText.Contains('<Company>Dawnfold</Company>') -and $desktopProjectText.Contains('<Description>A personal newspaper</Description>')) 'Desktop executable metadata shows Dawnfold and its tagline'
 
 Add-Result ($iss.Contains("BackupPrefix = 'before-install-'")) 'Installer backup prefix is before-install-'
