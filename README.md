@@ -95,4 +95,6 @@ For a browser session, run `python3 -m patchcue sidebar` with Python 3.11+ and o
 python3 -m unittest discover -s tests -v
 ```
 
+Run `python3 -m tests.benchmark_grouping` on the release machine to measure story grouping latency. The cross-platform tests check the number of candidate comparisons on the same fixtures.
+
 [Contributing](CONTRIBUTING.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

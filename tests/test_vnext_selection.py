@@ -1,12 +1,11 @@
 """Focused synthetic checks for the opt-in vNext selection and reader profile."""
 
 import json
-import math
 import random
-import time
 import unittest
+from unittest.mock import patch
 
-from patchcue import reading
+from patchcue import reading, selection
 from patchcue.core import DAY
 from patchcue.news import FEEDS, select_issue
 from patchcue.reading import (
@@ -671,45 +670,38 @@ class PersonalizationTests(unittest.TestCase):
         self.assertEqual(record_feedback({}, story(1), "unread", NOW), {})
 
 
+def grouping_corpus(count):
+    words = (
+        "harbor coastal telescope comet passage regional tram line repair "
+        "museum gallery council budget storm ferry research climate energy "
+        "market bank port city northern southern rare ancient modern river "
+        "valley bridge transit school hospital water power solar wind forest "
+        "ocean island festival archive library sensor robot satellite mission "
+        "probe study report"
+    ).split()
+    rng = random.Random(2026)
+    return [
+        story(
+            number, source=("bbc", "dw", "quanta", "ars")[number % 4],
+            title=" ".join(rng.choice(words) for _ in range(9)).title(),
+            at=NOW - number,
+        )
+        for number in range(1, count + 1)
+    ]
+
+
 class GroupingPerformanceTests(unittest.TestCase):
-    def test_actual_group_stories_p95_stays_within_budget(self):
-        words = (
-            "harbor coastal telescope comet passage regional tram line repair "
-            "museum gallery council budget storm ferry research climate energy "
-            "market bank port city northern southern rare ancient modern river "
-            "valley bridge transit school hospital water power solar wind forest "
-            "ocean island festival archive library sensor robot satellite mission "
-            "probe study report"
-        ).split()
-
-        def corpus(count):
-            rng = random.Random(2026)
-            return [
-                story(
-                    number, source=("bbc", "dw", "quanta", "ars")[number % 4],
-                    title=" ".join(rng.choice(words) for _ in range(9)).title(),
-                    at=NOW - number,
-                )
-                for number in range(1, count + 1)
-            ]
-
-        for count, budget in ((500, 0.100), (2000, 0.300)):
+    def test_grouping_bounds_candidate_checks_and_preserves_order(self):
+        for count, budget in ((500, 2_100), (2000, 32_000)):
             with self.subTest(count=count):
-                rows = corpus(count)
-                baseline = group_stories(rows)
+                rows = grouping_corpus(count)
+                with patch.object(selection, "_profiles_related", wraps=selection._profiles_related) as compare:
+                    baseline = group_stories(rows)
+                self.assertLess(compare.call_count, budget)
                 self.assertGreater(len(baseline), count * 0.9)
                 shuffled = list(rows)
                 random.Random(count).shuffle(shuffled)
                 self.assertEqual(group_stories(shuffled), baseline)
-                times = []
-                # Twenty observations let P95 exclude a single scheduler spike.
-                for _ in range(20):
-                    started = time.perf_counter()
-                    group_stories(rows)
-                    times.append(time.perf_counter() - started)
-                times.sort()
-                p95 = times[math.ceil(0.95 * len(times)) - 1]
-                self.assertLess(p95, budget)
 
 
 class CompatibilityEntryPointTests(unittest.TestCase):
