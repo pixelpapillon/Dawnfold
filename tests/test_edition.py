@@ -379,7 +379,7 @@ class CachedTests(unittest.TestCase):
             activity_personalize=True,
         )
         room.write(
-            prefs=dict(room.read()["prefs"], keywords=["CANARY-KEYWORD-2a7b"])
+            prefs=dict(room.read()["prefs"], keywords=["CANARY-KEYWORD-2a7b"], generalFill=True)
         )
         expected_snapshot = room.snapshot()
         result = edition.cached(path)
@@ -414,8 +414,8 @@ class CachedTests(unittest.TestCase):
         selected_culture = next(
             item for item in expected_snapshot["issue"] if item["id"] == culture["id"]
         )
-        self.assertEqual(selected_culture["reason"], "project")
-        self.assertEqual(selected_culture["project"], "CANARY-ACTIVITY-7f3a")
+        self.assertEqual(selected_culture["reason"], "edition")
+        self.assertNotIn("projectMatch", selected_culture)
         text = json.dumps(result, ensure_ascii=False)
         for canary in CANARIES:
             self.assertNotIn(canary, text)
@@ -441,7 +441,7 @@ class CachedTests(unittest.TestCase):
         ]
         room, _ = self.seed(path, rows, enabled=("bbc",))
         result = edition.cached(path)
-        self.assertEqual(len(room.snapshot()["issue"]), 6)
+        self.assertEqual(len(room.snapshot()["issue"]), 2)
         self.assertEqual(
             sorted(item["id"] for item in result["stories"]),
             sorted([valid_one["id"], valid_two["id"]]),

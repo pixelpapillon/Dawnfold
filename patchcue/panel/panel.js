@@ -104,7 +104,8 @@ function localDay() {
 
 function updateExploreHint(level) {
   $("explore").setAttribute("aria-valuetext", levels[level]);
-  $("explore-note").textContent = level === 0 ? "Keep discovery off. Followed topics and enabled assistant topics still apply."
+  $("general-fill-field").hidden = level !== 0;
+  $("explore-note").textContent = level === 0 ? "Show followed topics and world news. Project interests can still apply."
     : level === 1 ? "Set aside one story on a nearby topic or a topic you don’t follow."
     : `Set aside up to ${level} stories across nearby and unfamiliar topics.`;
 }
@@ -268,8 +269,8 @@ function makeStory(item, index) {
     recurring: `Why this story · ${topic} has come up repeatedly in your conversations.`,
     keyword: item.keyword ? `Why this story · Matches “${item.keyword}” in your interests.`
       : "Why this story · Matched one of your interests.",
-    project: item.project ? `Why this story · ${topic} is among your recent topics in ${item.project}.`
-      : "Why this story · Related to your recent work.",
+    project: item.projectMatch ? `Why this story · ${item.projectMatch.term} came up in ${item.projectMatch.label}.`
+      : "Why this story · Selected using project interests.",
     reading: `Why this story · Your reading and bookmarks suggest an interest in ${topic}.`,
     world: "Why this story · World coverage, independent of your interests.",
     edition: `Why this story · Recent coverage in ${topic}.`,
@@ -369,7 +370,11 @@ function render() {
   $("saved-count").textContent = state.saved.length ? " " + state.saved.length : "";
 
   const stories = isSearch ? searchResults : isSaved ? state.saved : state.issue;
-  readingModel.showReviewAction(view === "today" && !busy && !changing);
+  const gap = $("edition-gap");
+  gap.hidden = view !== "today" || busy || !stories.length || !state.editionInfo?.missing;
+  gap.textContent = state.editionInfo?.reason === "scope"
+    ? "Some places are open within your reading scope. Enable regular news in Settings to fill them."
+    : "A shorter edition today. There aren’t enough eligible reports to fill six places.";
   const readCount = stories.filter((story) => state.opened?.includes(story.id)).length;
   const count = String(stories.length).padStart(2, "0");
   $("issue-count").textContent = isSearch ? count + " results shown"
@@ -532,6 +537,12 @@ async function showPastEdition(day) {
         summary.textContent = story.summary;
         row.append(summary);
       }
+      const compare = document.createElement("button");
+      compare.type = "button";
+      compare.className = "report-link";
+      compare.textContent = "Compare reports";
+      compare.addEventListener("click", () => reportComparison.open(story, day));
+      row.append(compare);
       return row;
     }));
     status.hidden = true;
@@ -687,7 +698,8 @@ function renderConnections() {
   for (const item of connections) {
     const report = state.connectionHealth[item.id];
     const paused = (state.pausedConnections || []).includes(item.id);
-    const status = paused ? "Reading paused · historical interests remain available for the daily edition"
+    const pending = (state.pendingConnections || []).includes(item.id);
+    const status = pending ? "Confirm this folder to resume reading" : paused ? "Reading paused · historical interests remain available for the daily edition"
       : report?.status === "ready" ? "Checked " + fullDate.format(report.checked * 1000)
       : report?.status === "empty" ? (item.host === "codex"
         ? "No recent messages in this folder for the current Codex account"
@@ -695,7 +707,8 @@ function renderConnections() {
       : report?.status === "unavailable" ? "Unavailable · previous signals kept" : "Waiting to sync";
     connectionRow($("assistant-list"), `${assistants[item.host]} · ${item.label}`,
       `${status} · ${item.root}`, "remove", item.id, [
-        {operation: paused ? "resume" : "pause", label: paused ? "Resume reading" : "Pause reading"},
+        pending ? {operation: "authorize", label: "Confirm folder"}
+          : {operation: paused ? "resume" : "pause", label: paused ? "Resume reading" : "Pause reading"},
         {operation: "remove", label: "Disconnect"},
       ]);
   }
@@ -712,6 +725,38 @@ function renderConnections() {
     const complete = project.status === "completed";
     connectionRow($("project-list"), project.label, detail, complete || project.status === "review" ? "reopen" : "complete",
       project.id, complete ? "Reopen" : project.status === "review" ? "Still active" : "Mark complete");
+    const row = $("project-list").lastElementChild;
+    const terms = (project.interests || []).filter((interest) =>
+      interest.editable && (interest.known || interest.state === "pinned"));
+    if (terms.length) {
+      const details = document.createElement("details");
+      details.className = "project-terms";
+      const heading = document.createElement("summary");
+      heading.textContent = "Project interests";
+      details.append(heading);
+      for (const interest of terms) {
+        const entry = document.createElement("div");
+        const term = document.createElement("span");
+        term.textContent = interest.term;
+        entry.append(term);
+        for (const [choice, label] of interest.state === "ignored" || interest.state === "pinned"
+          ? [["reset", interest.state === "ignored" ? "Restore" : "Unpin"]]
+          : [["pin", "Pin"], ["ignore", "Ignore"]]) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "report-link";
+          button.textContent = label;
+          button.disabled = connectionChanging;
+          button.setAttribute("aria-label", label + " " + interest.term);
+          button.addEventListener("click", () => changeConnection({
+            operation: "interest", project: project.id, term: interest.term, choice,
+          }));
+          entry.append(button);
+        }
+        details.append(entry);
+      }
+      row.append(details);
+    }
     if (project.status === "review") {
       const confirm = document.createElement("button");
       confirm.type = "button";
@@ -739,6 +784,7 @@ async function changeConnection(payload) {
       pause:"Reading paused. Historical interests remain available for the daily edition.",
       resume:"Reading resumed. Sync can continue for this folder.", sync:"Sync requested.",
       complete:"Project marked complete.", reopen:"Project marked open.",
+      authorize:"Folder confirmed. Sync started.", interest:"Project interest updated.",
       personalize:"Edition preference saved."})[payload.operation];
     if (payload.operation === "add") {
       $("assistant-folder").value = "";
@@ -792,6 +838,7 @@ function openSettings() {
       state.prefs.sources.includes(key));
   }
   $("explore").value = state.prefs.explore;
+  $("general-fill").checked = state.prefs.generalFill === true;
   $("keywords").value = (state.prefs.keywords || []).join("\n");
   const reduced = $("reduced-topics");
   reduced.replaceChildren();
@@ -988,10 +1035,15 @@ function openStoryOptions(id) {
   $("follow-topic").textContent = `Follow ${topic}`;
   $("less-topic").hidden = !topic;
   $("less-topic").textContent = state.less?.[selectedStory.topic] ? "Restore topic" : "Show less for 14 days";
-  readingModel.showStoryAction(selectedStory);
   $("story-options").showModal();
 }
 
+$("compare-evidence").addEventListener("click", () => {
+  const story = selectedStory;
+  if (!story) return;
+  $("story-options").close();
+  reportComparison.open(story);
+});
 $("close-options").addEventListener("click", () => $("story-options").close());
 $("mark-reading").addEventListener("click", () => {
   action(state.opened?.includes(selectedStory.id) ? "unread" : "read", selectedStory.id);
@@ -1315,6 +1367,7 @@ $("settings-form").addEventListener("submit", async (event) => {
     saved = await savePreferences({
       topics: selected("topics"), muted: selected("muted"), sources: selected("sources"),
       explore: Number($("explore").value),
+      ...($("general-fill").checked ? {generalFill: true} : {}),
       keywords,
     });
   } finally {
@@ -1426,10 +1479,9 @@ if (desktopHost) {
 document.addEventListener("visibilitychange", checkDay);
 setInterval(checkDay, 60000);
 const readingModel = wireReadingModel({
-  api, describeError, storyLink,
-  getEdition: () => state,
-  setEdition: (next) => { state = next; render(); },
+  api, describeError,
   getProfile: () => state?.readingModel,
   setProfile: (profile) => { state.readingModel = profile; render(); },
 });
+const reportComparison = wireReportComparison({api, describeError, storyLink, sourceName});
 load();

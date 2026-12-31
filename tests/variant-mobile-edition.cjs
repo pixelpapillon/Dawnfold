@@ -26,6 +26,7 @@ import sys
 import time
 from pathlib import Path
 
+from patchcue import grants
 from patchcue.sidebar import DEFAULTS, Newsroom
 
 db, project_dir, token, memo, label, saved_title, private_keyword = (
@@ -41,6 +42,7 @@ connections = [{
     "id": connection_id, "project": project_id, "host": "codex",
     "root": str(folder.resolve()), "label": label,
 }]
+grants.save(room.grant_path, {connection_id: connections[0]})
 long_token = "Unbroken" + "X" * 96 + token
 long_headline = "Orbital telescope detects a " + long_token + " signal over the southern ridge"
 long_summary = ("Synthetic publisher summary with a long unbroken token " + "Y" * 120 + token
@@ -78,8 +80,7 @@ stories.append({
     "topics": ["science"],
     "kind": "article",
 })
-# This culture story comes from recurring conversation summaries so its live
-# reason mentions conversations; that reason must stay out of the export.
+# Contrasting subject for strict-scope and export checks.
 stories.append({
     "id": "%024x" % 10,
     "title": "Community gardens expand across the river district " + token,
@@ -655,7 +656,7 @@ async function assertAxe(page, label) {
     assert.ok(state.issue.some(item => item.reason === "follow"));
     assert.ok(state.issue.every(item => !Object.hasOwn(item, "project")),
       "Published snapshots should omit private project labels");
-    assert.ok(state.issue.some(item => item.reason === "recurring"));
+
     assert.ok(state.issue.some(item => item.kind === "video"));
     assert.ok(state.issue.some(item => item.coverage.length > 0));
     assert.ok(state.issue.some(item => item.title.length > 100));
@@ -666,7 +667,7 @@ async function assertAxe(page, label) {
       .evaluateAll(nodes => nodes.map(node => node.innerText));
     assert.ok(reasonTexts.some(text => text.includes("Why this story") && text.includes("You follow")));
     assert.ok(reasonTexts.every(text => !text.includes(projectLabel)));
-    assert.ok(reasonTexts.some(text => text.includes("come up repeatedly") && text.includes("conversations")));
+
 
     // The live English receipt visual baseline is still present.
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "receipt");

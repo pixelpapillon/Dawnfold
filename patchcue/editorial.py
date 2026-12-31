@@ -4,13 +4,20 @@ import json
 import re
 from collections import Counter
 
-from . import event_links, model_settings
+from . import event_links, evidence, model_settings
 from .core import Invalid
 from .selection import ISSUE_SIZE
 
 RUBRIC = ("Score public importance from 0 to 10. Use 0–3 for narrow or speculative news, "
           "4–6 for a concrete development, 7–8 for substantial public consequences, "
           "9–10 for immediate, wide impact. Do not infer personal interests.")
+
+_CJK = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7ff]{2,}")
+_STOPWORDS = frozenset(
+    "the and for that with from this are was were has have had its into about after "
+    "before being between during than their there these those they what when will "
+    "would could should".split()
+)
 
 
 def prepare(stories, editions, day, language):
@@ -21,11 +28,11 @@ def prepare(stories, editions, day, language):
         if len((story.get("summary") or "").strip()) < 8:
             continue
         key = f"a{index}"
-        sources[key] = story
+        sources[key] = evidence.public_story(story) or {}
         article = {"id": key, "headline": story["title"][:500], "summary": story["summary"][:600]}
         earlier = event_links.earlier(story, editions, day)
         if earlier and earlier.get("url") and len((earlier.get("summary") or "").strip()) >= 8:
-            sources[f"b{index}"] = earlier
+            sources[f"b{index}"] = evidence.public_story(earlier) or {}
             article["earlier"] = {"headline": earlier["title"][:500], "summary": earlier["summary"][:600]}
         articles.append(article)
     if not articles:
@@ -47,8 +54,36 @@ def prepare(stories, editions, day, language):
 
 
 def _quote(value, story):
-    return (isinstance(value, str) and 8 <= len(value.strip()) <= 160
-            and value in story["summary"][:600])
+    summary = story.get("summary") if isinstance(story, dict) else None
+    return (isinstance(value, str) and isinstance(summary, str)
+            and 8 <= len(value.strip()) <= 160 and value in summary[:600])
+
+
+def _literal_tokens(text):
+    tokens = set()
+    for word in re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text):
+        lower = word.lower()
+        if len(lower) >= 3 and lower not in _STOPWORDS:
+            tokens.add(lower)
+    for part in _CJK.findall(text):
+        tokens.update(part[index:index + 2] for index in range(len(part) - 1))
+    return tokens
+
+
+def _supported(brief, scope, quote):
+    brief_tokens = _literal_tokens(brief)
+    scope_tokens = _literal_tokens(scope)
+    if not brief_tokens or not scope_tokens:
+        return False
+    overlap = len(brief_tokens & scope_tokens)
+    if overlap * 4 < len(brief_tokens):
+        return False
+    # A new mid-sentence proper noun is a classic invented detail; date or
+    # place names must come from the scoped publisher text.
+    for word in re.findall(r"(?<!^)(?<![.!?]\s)\b[A-Z][A-Za-z0-9_-]{2,}\b", brief):
+        if word.lower() not in scope_tokens:
+            return False
+    return True
 
 
 def validate(raw, sources):
@@ -70,7 +105,8 @@ def validate(raw, sources):
         if not key.startswith("a") or key not in sources or ids[key] != 1:
             continue
         score, brief, quote = row.get("score"), row.get("brief"), row.get("quote")
-        if type(score) is not int or not 0 <= score <= 10 or not _quote(quote, sources[key]):
+        if (type(score) is not int or not 0 <= score <= 10
+                or not isinstance(sources[key], dict) or not _quote(quote, sources[key])):
             continue
         if not isinstance(brief, str) or not 1 <= len(brief.strip()) <= 240:
             continue
@@ -78,6 +114,9 @@ def validate(raw, sources):
             continue
         numbers = r"\d+(?:[.,]\d+)*"
         if not set(re.findall(numbers, brief)).issubset(re.findall(numbers, quote)):
+            continue
+        scope = sources[key].get("summary", "")[:600]
+        if not _supported(brief.strip(), scope, quote):
             continue
         item = {"id": sources[key]["id"], "score": score, "brief": brief.strip(), "quote": quote}
         prior = sources.get("b" + key[1:])

@@ -10,53 +10,20 @@ with WKWebView and shares its reader code with the Windows and browser hosts.
   topics, and passes public stories to the editorial pipeline. Ordinary news
   feeds start enabled. GitHub Releases feeds for Codex, Claude Code, and
   OpenCode are optional. Source health, last success, and retry times stay local.
-- **Signals.** `reading.py` turns explicit reading actions into bounded topic
-  affinity. `activity.py` can add aggregated project and recurring topics only
-  after a user connects a particular folder and enables the separate
-  personalization setting. Disconnect removes the connection's stored signals.
-- **Selection.** `selection.py` groups similar headlines and ranks up to six
-  stories deterministically. Up to two World slots and 0–3 exploration slots
-  are reserved when suitable stories exist. Explicit mutes take precedence.
-  Ranking policy takes data as input and never opens a file or network request.
-- **Storage.** `sidebar.py` coordinates writes and loopback API responses.
-  `library.py` stores fetched stories and uses FTS5 for local search when
-  available. Daily editions, tracked stories, and feedback are bounded keys in
-  `news_state`. Existing databases open with empty values for the new keys.
-- **Export.** `edition.py` projects only ID, title, summary, canonical URL,
-  source, publication time, and kind. Local snapshots can include selection
-  reasons and follow-up links. Those fields are outside the portable schema.
-  `backup.py` validates and restores SQLite with safety copies.
+- **Signals.** Reading actions build a bounded, decayed profile of topics and public terms. Each article contributes once. A saved article has priority over its opening history, and Skip removes the opening signal. Explicit topic reductions apply for 14 days.
+- **Selection.** The planner groups coverage and reserves up to two world stories and zero to three exploration stories. It preserves a feasible focus article and considers project matches after selecting the edition. A project match can change one ordinary place. When exploration is off, readers can opt into general fill.
+- **Storage.** SQLite keeps each observed article version and its source, publication time and observation time. The latest archive remains searchable with FTS5. Published entries keep their excerpts and version references. History, backup and replay can resolve the state at a specific time.
+- **Export.** The portable format projects ID, title, summary, canonical URL, source, publication time and kind. Connection grants and the key for derived project terms stay outside the reader database. An imported backup needs separate approval to resume reading connected folders.
 
 ## Reading and tracking
 
-A save adds 1.25 to topic affinity, reading adds 0.35, and skipping subtracts
-0.6. Contributions decay linearly over 90 days. The combined weight per topic
-is capped at ±1.5. The feedback map holds up to 600 read or skip events. Marking
-unread, undoing a skip, or removing a saved story removes the associated signal.
+A follow-up can surface a version of an article already read when publisher wording has changed. A related report from another URL needs specific evidence beyond a shared topic. Identical reprints are suppressed. Compare reports shows both source excerpts and labels cases where the available text is incomplete.
 
-Users can track up to 32 articles. Later coverage must share a topic and
-specific terms with a tracked article, including one in a title. An article
-with a nearly identical title is excluded. Matching surfaces a candidate with
-a link back to the original. It does not classify the type of development.
-
-Before an edition has been published, the reader can display candidates from
-the cache. The first successful layout is persisted. Automatic refreshes can
-fill empty positions without moving existing stories. Explicit refreshes and
-changes to reading preferences can revise today's layout. Save, Read, and Track
-leave the stored layout intact. Skip and Undo skip filter today's view.
-The feed cache and new or revised layout are written in one transaction.
-`GET /api/history?day=YYYY-MM-DD` serves 60 days of retained layouts.
+The first successful layout is persisted. Automatic refresh can fill empty positions. Explicit refresh and preference changes can create a new revision. Reading, saving and tracking use independent events, while Skip filters the current view. Past editions are retained for 60 days.
 
 ## Optional model layer
 
-The [reading model](model-integration.md) handles connection tests, article
-briefs and an optional review of the published edition. The service resolves
-the visible stories locally and uses `event_links.py` to find a related report
-from the previous 14 days. `editorial.py` prepares a single request and checks
-the returned scores and excerpts. Only public headlines and summary fragments
-go to the provider. A reader can confirm one proposed swap of adjacent
-ordinary articles. The service checks the active profile and snapshot again
-before writing a revision. Generated text and scores stay in the review.
+Compare reports is available locally. The optional reading model can identify passages in the same evidence. The request is assembled once and a preview shows its exact public excerpts. Confirmation consumes one token. The service validates each returned reference against the excerpts sent and copies the selected source text from the local input. Model configuration changes, restoration and cancellation invalidate in-flight results. [Model setup](model-integration.md)
 
 ## Presentation
 

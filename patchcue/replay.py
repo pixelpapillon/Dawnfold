@@ -1,4 +1,4 @@
-"""Offline, read-only news evaluation using the article publication timeline."""
+"""Offline, read-only evaluation by publication or observed edition history."""
 
 import argparse
 import json
@@ -10,9 +10,10 @@ from datetime import UTC, datetime, timedelta
 from datetime import time as clock
 from pathlib import Path
 
-from . import library
+from . import library, selection
 from .core import DAY, Invalid
 from .news import FEEDS, ISSUE_SIZE, WORLD_SLOTS, group_stories, publisher, select_issue
+from .publication import prior_coverage
 from .sidebar import DEFAULTS, NEWS_DB_ID
 
 PROFILES = {
@@ -64,6 +65,7 @@ SELECTABLE_SUPPLY_DEFINITION = {
     "mean_distinct_events_per_day": "distinct_events / days",
 }
 EXPLORATION_SCHEMA = 1
+EDITION_ROLES = ("world", "focus", "explore", "regular")
 EXPLORATION_SECTIONS = (
     "follow_retention", "world_coverage", "general_coverage", "near_discovery", "outside_yield",
     "alternate_coverage", "repeated_exposure",
@@ -80,11 +82,11 @@ EXPLORATION_DEFINITIONS = {
         "retention or a relevance judgment."
     ),
     "world_coverage": (
-        "Stories reserved for world coverage, including world supply used to fill a sparse issue. "
-        "A world story selected for an explicit interest counts toward that interest instead."
+        "Stories in world positions. Publication-timeline replays also count world supply "
+        "used to fill a sparse issue."
     ),
     "general_coverage": (
-        "General-news articles filling otherwise vacant positions, excluding world coverage."
+        "General, reading-interest, recurring-interest and project articles in ordinary positions."
     ),
     "near_discovery": (
         "Shown articles with reason == 'explore' and discovery == 'adjacent': a topic in "
@@ -180,8 +182,7 @@ def timeline(now):
     return checkpoints, start, today
 
 
-def archive(path, end, since=None, *, observed=False):
-    """Load current-feed stories from a read-only snapshot up to and including ``end``."""
+def _archive(path, end, since=None, *, observed=False, history=False):
     source = Path(path)
     if not source.is_file():
         raise Invalid("Choose a Dawnfold database.")
@@ -192,6 +193,11 @@ def archive(path, end, since=None, *, observed=False):
                 raise Invalid("Choose a Dawnfold database.")
             if observed:
                 conn.execute("BEGIN")
+                versioned = history and (
+                    library._table_exists(conn, library.VERSION_TABLE)
+                    or library._table_exists(conn, library.HISTORY_TABLE)
+                )
+                versions = library.observed_versions(conn, max(0, oldest), end) if versioned else None
                 has_observations = library._observations_exist(conn)
                 stamp = "o.observed_at" if has_observations else "NULL"
                 join = "LEFT JOIN news_observation o ON o.id = a.id" if has_observations else ""
@@ -200,15 +206,49 @@ def archive(path, end, since=None, *, observed=False):
                     FROM news_library a {join}
                     WHERE a.at >= ? AND a.at <= ? ORDER BY a.at, a.id
                 """, (oldest, end))
-                return [dict(library.story_from_row(row[:8]), observed_at=row[8])
-                        for row in rows if row[5] in FEEDS]
+                articles = [dict(library.story_from_row(row[:8]), observed_at=row[8])
+                            for row in rows if row[5] in FEEDS]
+                if versions is not None:
+                    versions = [item for item in versions if item["source"] in FEEDS]
+                return articles, versions
             rows = conn.execute("""
                 SELECT id, title, summary, at, url, source, topics, kind
                 FROM news_library WHERE at >= ? AND at <= ? ORDER BY at, id
             """, (oldest, end))
-            return [library.story_from_row(row) for row in rows if row[5] in FEEDS]
+            return [library.story_from_row(row) for row in rows if row[5] in FEEDS], None
     except sqlite3.DatabaseError as error:
         raise Invalid("Choose a Dawnfold database.") from error
+
+
+def archive(path, end, since=None, *, observed=False):
+    """Load the current article projection for compatibility with existing callers."""
+    return _archive(path, end, since, observed=observed)[0]
+
+
+def _version_windows(versions, checkpoints):
+    """Project the latest version per article and feed at each requested cutoff."""
+    timed = [
+        (item.get("observedAt", item.get("observed_at")),
+         item.get("observationId", order), item)
+        for order, item in enumerate(versions)
+    ]
+    ordered = sorted(
+        (entry for entry in timed if type(entry[0]) is int and entry[0] >= 0),
+        key=lambda entry: entry[:2],
+    )
+    latest = {}
+    windows = {}
+    index = 0
+    for cutoff in sorted(set(checkpoints)):
+        while index < len(ordered) and ordered[index][0] <= cutoff:
+            item = ordered[index][2]
+            latest[item["id"], item["source"]] = item
+            index += 1
+        windows[cutoff] = [
+            item for item in latest.values()
+            if cutoff - WINDOW_DAYS * DAY <= item["at"] <= cutoff
+        ]
+    return windows, latest
 
 
 def _new_tally():
@@ -313,6 +353,7 @@ def _new_exploration():
         "repeated": 0,
         "repeated_days": 0,
         "repeated_ids": set(),
+        "roles": Counter(),
     }
 
 
@@ -321,17 +362,22 @@ def _record_exploration(details, issue, seen):
     follow = world = general = near = outside = alternate = repeated = 0
     for item in issue:
         reason = item.get("reason")
-        if reason == "follow":
-            follow += 1
-        elif reason == "world" or (reason == "edition" and item.get("topic") == "world"):
+        role = item.get("role")
+        if role in EDITION_ROLES:
+            details["roles"][role] += 1
+        if role == "world" or (role is None and (
+            reason == "world" or (reason == "edition" and item.get("topic") == "world")
+        )):
             world += 1
-        elif reason == "edition":
-            general += 1
-        elif reason == "explore":
+        elif role == "explore" or reason == "explore":
             if item.get("discovery") == "adjacent":
                 near += 1
             elif item.get("discovery") == "outside":
                 outside += 1
+        elif reason == "follow":
+            follow += 1
+        elif reason in {"edition", "reading", "recurring", "project"}:
+            general += 1
         if item["id"] in seen:
             repeated += 1
             details["repeated_ids"].add(item["id"])
@@ -407,28 +453,50 @@ def _count_events(candidates):
 
 def _simulate_core(
     stories, checkpoints, preferences, context=None, *,
-    count_events=_count_events, details=False, observed_only=False,
+    count_events=_count_events, details=False, observed_only=False, version_windows=None,
 ):
     read, seen = set(), set()
+    seen_versions = set()
+    editions = {}
     totals = _new_tally()
     strata = {name: _new_tally() for name in STRATA}
     selectable_totals = _new_tally()
     selectable_strata = {name: _new_tally() for name in STRATA}
     exploration = _new_exploration() if details else None
     for now in checkpoints:
-        candidates = [item for item in stories if now - 7 * DAY <= item["at"] <= now
-                      and (not observed_only or
-                           (type(item.get("observed_at")) is int and 0 <= item["observed_at"] <= now))]
-        issue = select_issue(
-            candidates, preferences, set(), now, context=context, previously_read=read,
-            world_slots=WORLD_SLOTS,
-        )
+        previously_read = read
+        duplicates = set()
+        if version_windows is None:
+            candidates = [
+                item for item in stories
+                if now - WINDOW_DAYS * DAY <= item["at"] <= now
+                and (not observed_only or (
+                    type(item.get("observed_at")) is int and 0 <= item["observed_at"] <= now
+                ))
+            ]
+            issue = select_issue(
+                candidates, preferences, set(), now, context=context, previously_read=read,
+                world_slots=WORLD_SLOTS,
+            )
+        else:
+            candidates = version_windows[now]
+            day = datetime.fromtimestamp(now, UTC).date().isoformat()
+            duplicates, updates = prior_coverage(editions, candidates, day, now)
+            previously_read = read - updates.keys()
+            issue = selection.plan_issue(
+                candidates, preferences, duplicates, now, context=context,
+                previously_read=previously_read, feeds=FEEDS, world_slots=WORLD_SLOTS,
+                followups=updates,
+            )
+            if issue:
+                editions[day] = {"publishedAt": now, "stories": issue}
         ids = {item["id"] for item in issue}
-        if len(ids) != len(issue) or ids & read or len(issue) > ISSUE_SIZE:
+        excluded = previously_read | duplicates
+        if len(ids) != len(issue) or ids & excluded or len(issue) > ISSUE_SIZE:
             raise AssertionError("Repeated, previously read or excess article.")
         if any(set(preferences["muted"]).intersection(item["topics"]) for item in issue):
             raise AssertionError("Muted topic appeared.")
-        explored = sum(item["reason"] == "explore" for item in issue)
+        explored = sum(item.get("role", item["reason"]) == "explore" for item in issue)
         if explored > preferences["explore"]:
             raise AssertionError("Exploration budget exceeded.")
         matched = sum(item["reason"] == "keyword" for item in issue)
@@ -437,23 +505,28 @@ def _simulate_core(
         stratum = _stratum(archive_events)
         archive_articles = len({item["id"] for item in candidates})
 
-        eligible = _selectable_candidates(candidates, preferences["muted"], read)
+        eligible = _selectable_candidates(candidates, preferences["muted"], excluded)
         selectable_events = count_events(eligible)
         selectable_stratum = _stratum(selectable_events)
         selectable_articles = len({item["id"] for item in eligible})
 
+        prior_exposure = seen
+        if version_windows is not None:
+            version_ids = {item["id"]: item["observationId"] for item in issue}
+            prior_exposure = {ident for ident, value in version_ids.items() if value in seen_versions}
+            seen_versions.update(version_ids.values())
         for tally in (totals, strata[stratum]):
             _add_issue(
-                tally, issue, ids, seen, explored, matched,
+                tally, issue, ids, prior_exposure, explored, matched,
                 archive_articles, archive_events,
             )
         for tally in (selectable_totals, selectable_strata[selectable_stratum]):
             _add_issue(
-                tally, issue, ids, seen, explored, matched,
+                tally, issue, ids, prior_exposure, explored, matched,
                 selectable_articles, selectable_events,
             )
         if exploration is not None:
-            _record_exploration(exploration, issue, seen)
+            _record_exploration(exploration, issue, prior_exposure)
         seen.update(ids)
         read.update(item["id"] for item in issue[:READ_PER_DAY])
     result = _metrics(totals)
@@ -515,33 +588,48 @@ def _availability(stories):
 def replay(path, now=None, *, observed_only=False):
     now = int(time.time()) if now is None else int(now)
     checkpoints, start, _today = timeline(now)
-    stories = archive(path, now, observed=True) if observed_only else archive(path, now)
+    archive_rows, versions = _archive(path, now, observed=observed_only, history=observed_only)
+    stories = archive_rows
+    version_windows = None
+    if versions is not None:
+        version_windows, latest = _version_windows(versions, checkpoints)
+        representative = {}
+        for item in sorted(latest.values(), key=lambda row: (-row["at"], row["id"], row["source"])):
+            representative.setdefault(item["id"], item)
+        stories = list(representative.values())
     in_window = [item for item in stories if start <= item["at"] <= now]
     profile_start = checkpoints[0] - WINDOW_DAYS * DAY
     profile_scope = [item for item in stories if profile_start <= item["at"] <= now]
     lookback = [item for item in stories if profile_start <= item["at"] < start]
+    observation = _observation_metrics(archive_rows, profile_scope, profile_start, now,
+                                       version_windows is not None) if observed_only else {}
     event_counts = {}
 
     def count_events(candidates):
-        # A replay uses one immutable SQLite snapshot with unique article IDs.
-        # Profiles can reuse a grouping only when their candidate IDs agree.
-        key = tuple(item["id"] for item in candidates)
+        if version_windows is None:
+            key = tuple(item["id"] for item in candidates)
+        else:
+            key = tuple((item["id"], item["source"], item["at"], item["title"],
+                         item["summary"], tuple(item["topics"])) for item in candidates)
         if key not in event_counts:
             event_counts[key] = _count_events(candidates)
         return event_counts[key]
 
     results = {}
     exploration_profiles = {}
+    edition_roles = {}
     for label, (topics, muted, keywords) in PROFILES.items():
         for level in range(4):
             prefs = dict(DEFAULTS, topics=topics, muted=muted, keywords=keywords, explore=level)
             key = f"{label}-{level}"
             result, observed = _simulate_core(
                 stories, checkpoints, prefs, count_events=count_events, details=True,
-                observed_only=observed_only,
+                observed_only=observed_only, version_windows=version_windows,
             )
             results[key] = result
             exploration_profiles[key] = _exploration_view(observed)
+            if version_windows is not None:
+                edition_roles[key] = {role: observed["roles"][role] for role in EDITION_ROLES}
     first = next(iter(results.values()))
     supply_days = {name: first["strata"][name]["days"] for name in STRATA}
     supply = {
@@ -556,18 +644,7 @@ def replay(path, now=None, *, observed_only=False):
     return {
         "days": HORIZON_DAYS,
         "timezone": "UTC",
-        **({"observation": {
-            "mode": "first_observed",
-            "archive_rows_in_profile_window": len(profile_scope),
-            "known_by_end": sum(type(item.get("observed_at")) is int
-                               and 0 <= item["observed_at"] <= now for item in profile_scope),
-            "unknown": sum(type(item.get("observed_at")) is not int or item["observed_at"] < 0
-                           for item in profile_scope),
-            "after_end": sum(type(item.get("observed_at")) is int and item["observed_at"] > now
-                             for item in profile_scope),
-            "note": "Selection excludes rows never observed by each cutoff. Archive supply "
-                    "figures describe publication dates. Current article text can include later edits.",
-        }} if observed_only else {}),
+        **observation,
         "articles": len(in_window),
         "publication_days": len(published),
         "days_without_articles": HORIZON_DAYS - len(published),
@@ -609,9 +686,42 @@ def replay(path, now=None, *, observed_only=False):
             "limits": EXPLORATION_LIMITS,
             "caveat": EXPLORATION_CAVEAT,
             "profiles": exploration_profiles,
+            **({"edition_roles": edition_roles} if version_windows is not None else {}),
         },
         "profiles": results,
     }
+
+
+def _observation_metrics(archive_rows, profile_scope, profile_start, now, versioned):
+    rows = [item for item in archive_rows if profile_start <= item["at"] <= now]
+    if versioned:
+        known = {item["id"] for item in profile_scope}
+        rows = [item for item in rows if item["id"] not in known]
+        after_end = sum(type(item.get("observed_at")) is int and item["observed_at"] > now
+                        for item in rows)
+        return {"observation": {
+            "mode": "version_observed",
+            "archive_rows_in_profile_window": len(known) + len(rows),
+            "known_by_end": len(known),
+            "unknown": len(rows) - after_end,
+            "after_end": after_end,
+            "note": "Each cutoff uses the latest archived version observed by then for each feed. "
+                    "Supply counts use those versions. Repeated exposure uses observed versions, "
+                    "and material updates can enter a later edition. Legacy article text without "
+                    "version observations is excluded from selection.",
+        }}
+    return {"observation": {
+        "mode": "first_observed",
+        "archive_rows_in_profile_window": len(rows),
+        "known_by_end": sum(type(item.get("observed_at")) is int
+                           and 0 <= item["observed_at"] <= now for item in rows),
+        "unknown": sum(type(item.get("observed_at")) is not int or item["observed_at"] < 0
+                       for item in rows),
+        "after_end": sum(type(item.get("observed_at")) is int and item["observed_at"] > now
+                         for item in rows),
+        "note": "Selection excludes rows never observed by each cutoff. Archive supply "
+                "figures describe publication dates. Current article text can include later edits.",
+    }}
 
 
 if __name__ == "__main__":
@@ -621,7 +731,9 @@ if __name__ == "__main__":
         "--now", type=int, default=None,
         help="Unix timestamp for the replay clock; defaults to the current time.",
     )
-    parser.add_argument("--observed-only", action="store_true",
-                        help="require a recorded observation at or before each daily cutoff")
+    parser.add_argument(
+        "--observed-only", action="store_true",
+        help="replay the versions observed by each cutoff, with a legacy timestamp fallback",
+    )
     args = parser.parse_args()
     print(json.dumps(replay(args.database, args.now, observed_only=args.observed_only), indent=2, sort_keys=True))

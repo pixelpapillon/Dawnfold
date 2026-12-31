@@ -1,5 +1,6 @@
 """Online SQLite backup and validated restore for the Dawnfold news database."""
 
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,22 @@ LIBRARY_COLUMNS = (
     ("topics", "TEXT"),
     ("kind", "TEXT"),
 )
+VERSION_COLUMNS = [
+    ("version_id", "INTEGER", 1),
+    ("id", "TEXT", 0),
+    ("source", "TEXT", 0),
+    ("content_hash", "TEXT", 0),
+    ("material", "TEXT", 0),
+    ("published_at", "INTEGER", 0),
+    ("summary_truncated", "INTEGER", 0),
+]
+HISTORY_COLUMNS = [
+    ("observation_id", "INTEGER", 1),
+    ("article_id", "TEXT", 0),
+    ("version_id", "INTEGER", 0),
+    ("observed_at", "INTEGER", 0),
+    ("last_seen", "INTEGER", 0),
+]
 STATE_SQL = "CREATE TABLE news_state (key TEXT PRIMARY KEY, value TEXT)"
 LIBRARY_TABLE_TEMPLATES = (
     """
@@ -70,11 +87,19 @@ FTS_SQL = (
     "USING fts5(title, summary, content='news_library', content_rowid='rowid')"
 )
 INDEX_SQL = "CREATE INDEX IF NOT EXISTS news_library_recent ON news_library(at DESC, id)"
+VNEXT_INDEXES = {
+    library.VERSION_INDEX_NAME: library.VERSION_INDEX_SQL,
+    library.VERSION_PUBLISHED_INDEX_NAME: library.VERSION_PUBLISHED_INDEX_SQL,
+    library.HISTORY_ARTICLE_INDEX_NAME: library.HISTORY_ARTICLE_INDEX_SQL,
+    library.HISTORY_TIME_INDEX_NAME: library.HISTORY_TIME_INDEX_SQL,
+}
 AUTO_INDEX = re.compile(
     r"sqlite_autoindex_(?:news_state_1|news_library_1|news_observation_1|"
     r"news_library_fts_(?:data|idx|docsize|config)_\d+)"
 )
 LEGACY_SCHEMA_VERSION = 1
+ARCHIVE_SCHEMA_VERSION = 2
+VERSION_SCHEMA_VERSION = 3
 
 
 def _compact(sql):
@@ -144,34 +169,75 @@ def _validate_legacy_schema(conn, tables, indexes, triggers):
     conn.execute("SELECT key, value FROM news_state LIMIT 0").fetchall()
 
 
-def _validate_schema(conn, legacy=False):
-    objects = conn.execute(
-        "SELECT type, name, sql FROM sqlite_master"
-    ).fetchall()
-    tables = {}
-    indexes = {}
-    triggers = {}
-    for kind, name, sql in objects:
-        if kind == "table":
-            tables[name] = sql
-        elif kind == "index":
-            indexes[name] = sql
-        elif kind == "trigger":
-            triggers[name] = sql
-        else:
-            raise Invalid("Backup contains an unexpected database object.")
+def _validate_version_data(conn):
+    for ident, source, content_hash, material_json, published_at, truncated in conn.execute(
+        f"SELECT id, source, content_hash, material, published_at, summary_truncated "
+        f"FROM {library.VERSION_TABLE}"
+    ):
+        try:
+            if (not isinstance(ident, str) or not isinstance(content_hash, str)
+                    or not isinstance(material_json, str)
+                    or type(published_at) is not int
+                    or (truncated is not None and truncated not in (0, 1))):
+                raise ValueError
+            if hashlib.sha256(material_json.encode("utf-8")).hexdigest() != content_hash:
+                raise ValueError
+            material = json.loads(material_json)
+        except (TypeError, ValueError, RecursionError, OverflowError) as error:
+            raise Invalid("Backup contains inconsistent article version data.") from error
+        if (not isinstance(material, dict) or set(material) != set(library.FIELDS)
+                or material.get("id") != ident
+                or material.get("at") != published_at
+                or not isinstance(material.get("title"), str)
+                or not isinstance(material.get("summary"), str)
+                or type(material.get("at")) is not int
+                or not isinstance(material.get("url"), str)
+                or not isinstance(source, str) or material.get("source") != source
+                or not isinstance(material.get("kind"), str)
+                or not isinstance(material.get("topics"), list)
+                or not all(isinstance(topic, str) for topic in material["topics"])):
+            raise Invalid("Backup contains inconsistent article version data.")
+    bad_history = conn.execute(f"""
+        SELECT 1 FROM {library.HISTORY_TABLE}
+        WHERE typeof(observation_id) != 'integer'
+           OR typeof(article_id) != 'text'
+           OR typeof(version_id) != 'integer'
+           OR typeof(observed_at) != 'integer'
+           OR typeof(last_seen) != 'integer'
+           OR observed_at < 0 OR last_seen < observed_at
+        LIMIT 1
+    """).fetchone()
+    if bad_history is not None:
+        raise Invalid("Backup contains inconsistent article version data.")
+    inconsistent = conn.execute(f"""
+        SELECT 1 FROM {library.HISTORY_TABLE} AS h
+        LEFT JOIN {library.VERSION_TABLE} AS v
+            ON v.version_id = h.version_id AND v.id = h.article_id
+        WHERE v.version_id IS NULL LIMIT 1
+    """).fetchone()
+    if inconsistent is not None:
+        raise Invalid("Backup contains inconsistent article version data.")
+
+
+def _validate_archive_schema(conn, tables, indexes, triggers, *, allow_vnext):
     if "news_state" not in tables or not _plain_table_sql(tables["news_state"]):
         raise Invalid("Backup is missing the essential news_state schema.")
-    if legacy:
-        _validate_legacy_schema(conn, tables, indexes, triggers)
-        return
     if "news_library" not in tables or not _plain_table_sql(tables["news_library"]):
         raise Invalid("This backup is missing the news archive.")
     has_fts = "news_library_fts" in tables
     has_observation = library.OBSERVATION_TABLE in tables
+    has_versions = library.VERSION_TABLE in tables
+    has_history = library.HISTORY_TABLE in tables
+    if has_versions != has_history:
+        raise Invalid("Backup contains an unexpected database object.")
+    has_vnext = has_versions and has_history
+    if has_vnext and not allow_vnext:
+        raise Invalid("Backup contains an unexpected database object.")
     allowed_tables = {"news_state", "news_library"}
     if has_observation:
         allowed_tables.add(library.OBSERVATION_TABLE)
+    if has_vnext:
+        allowed_tables |= {library.VERSION_TABLE, library.HISTORY_TABLE}
     if has_fts:
         allowed_tables |= FTS_TABLES
     if set(tables) - allowed_tables:
@@ -187,6 +253,15 @@ def _validate_schema(conn, legacy=False):
             ("id", "TEXT", 1),
             ("observed_at", "INTEGER", 0),
         ]
+    ):
+        raise Invalid("Backup contains an unexpected database object.")
+    if has_vnext and (
+        not _plain_table_sql(tables[library.VERSION_TABLE])
+        or _compact(tables[library.VERSION_TABLE]) != _compact(library.VERSION_SQL)
+        or _columns(conn, library.VERSION_TABLE) != VERSION_COLUMNS
+        or not _plain_table_sql(tables[library.HISTORY_TABLE])
+        or _compact(tables[library.HISTORY_TABLE]) != _compact(library.HISTORY_SQL)
+        or _columns(conn, library.HISTORY_TABLE) != HISTORY_COLUMNS
     ):
         raise Invalid("Backup contains an unexpected database object.")
     state_columns = _columns(conn, "news_state")
@@ -209,6 +284,9 @@ def _validate_schema(conn, legacy=False):
         if name == "news_library_recent":
             if _compact(sql) != _compact(INDEX_SQL):
                 raise Invalid("Backup contains an unexpected database object.")
+        elif name in VNEXT_INDEXES and has_vnext:
+            if _compact(sql) != _compact(VNEXT_INDEXES[name]):
+                raise Invalid("Backup contains an unexpected database object.")
         elif not AUTO_INDEX.fullmatch(name):
             raise Invalid("Backup contains an unexpected database object.")
     if triggers:
@@ -229,7 +307,41 @@ def _validate_schema(conn, legacy=False):
         conn.execute(
             f"SELECT id, observed_at FROM {library.OBSERVATION_TABLE} LIMIT 0"
         ).fetchall()
+    if has_vnext:
+        conn.execute(
+            f"SELECT version_id, id, content_hash, material, published_at, "
+            f"summary_truncated FROM {library.VERSION_TABLE} LIMIT 0"
+        ).fetchall()
+        conn.execute(
+            f"SELECT observation_id, article_id, version_id, observed_at, last_seen "
+            f"FROM {library.HISTORY_TABLE} LIMIT 0"
+        ).fetchall()
+        _validate_version_data(conn)
     conn.execute("SELECT rowid FROM news_library LIMIT 0").fetchall()
+
+
+def _validate_schema(conn, legacy=False, allow_vnext=False):
+    objects = conn.execute(
+        "SELECT type, name, sql FROM sqlite_master"
+    ).fetchall()
+    tables = {}
+    indexes = {}
+    triggers = {}
+    for kind, name, sql in objects:
+        if kind == "table":
+            tables[name] = sql
+        elif kind == "index":
+            indexes[name] = sql
+        elif kind == "trigger":
+            triggers[name] = sql
+        else:
+            raise Invalid("Backup contains an unexpected database object.")
+    if legacy:
+        _validate_legacy_schema(conn, tables, indexes, triggers)
+        return
+    _validate_archive_schema(
+        conn, tables, indexes, triggers, allow_vnext=allow_vnext,
+    )
 
 
 def _open_readonly(path):
@@ -249,8 +361,10 @@ def _validate(conn, application_id, max_version):
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version == LEGACY_SCHEMA_VERSION:
         _validate_schema(conn, legacy=True)
-    elif version == max_version:
-        _validate_schema(conn)
+    elif version == ARCHIVE_SCHEMA_VERSION and max_version >= ARCHIVE_SCHEMA_VERSION:
+        _validate_schema(conn, allow_vnext=max_version == ARCHIVE_SCHEMA_VERSION)
+    elif version == VERSION_SCHEMA_VERSION and max_version >= VERSION_SCHEMA_VERSION:
+        _validate_schema(conn, allow_vnext=True)
     else:
         raise Invalid("Backup database version is not supported.")
     return version
@@ -280,10 +394,15 @@ def _copy_database(source, destination):
 
 
 def migrate(conn, version, max_version):
-    """Create the archive schema and import legacy cached and saved stories."""
+    """Create the current schema and migrate older archives without backdating."""
     indexed = library.initialize(conn)
+    if max_version >= VERSION_SCHEMA_VERSION:
+        library.initialize_metadata(conn)
     if version < max_version:
-        library.put(conn, _legacy_stories(conn), observe=False)
+        if version < ARCHIVE_SCHEMA_VERSION:
+            library.put(conn, _legacy_stories(conn), observe=False)
+        elif version == ARCHIVE_SCHEMA_VERSION and max_version >= VERSION_SCHEMA_VERSION:
+            library.seed_versions(conn)
         conn.execute(f"PRAGMA user_version = {int(max_version)}")
     return indexed
 

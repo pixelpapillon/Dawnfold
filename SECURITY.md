@@ -4,7 +4,7 @@ Dawnfold is a local-first, single-user personal newspaper. The public name is
 Dawnfold; the Python package/import root remains `patchcue`, and SQLite paths,
 database IDs and the Windows `PatchCue.News` installer/updater identity are
 kept for compatibility. This document describes the trust boundaries of the
-current source snapshot (version 0.3.0) and the security limits users should
+current source snapshot (version 0.6.0) and the security limits users should
 expect.
 
 ## Sharing an edition
@@ -200,8 +200,7 @@ summaries and health status are stored in `news.sqlite3` under
 42-day window applied when merged; a completion flag puts a project into
 `review` until the user confirms complete or reopens it. **Disconnect** removes
 the connection and its summaries/health (and the project decision when no
-other connection shares the project). The **Use project and recurring topics
-in Today** toggle controls whether these signals affect selection. Summary
+other connection shares the project). The **Use project interests in Today** toggle controls whether these signals affect selection. Summary
 data and connection roots are part of `/api/issue` and local backups, so
 disconnecting does not erase copies inside older backups; delete those files
 separately if needed.
@@ -214,7 +213,7 @@ may use their normal accounts while spawned.
 
 | Data | Location | Notes |
 | --- | --- | --- |
-| Reader news database | Windows: `%LOCALAPPDATA%\PatchCue\news.sqlite3`; otherwise `$XDG_DATA_HOME/PatchCue/news.sqlite3` or `~/.local/share/PatchCue/news.sqlite3`; override `--news-db FILE` | SQLite, `application_id` `1346588238`, schema version 2; directory created 0700 and files 0600 on POSIX; lock sidecar `<db>.lock` |
+| Reader news database | Windows: `%LOCALAPPDATA%\PatchCue\news.sqlite3`; otherwise `$XDG_DATA_HOME/PatchCue/news.sqlite3` or `~/.local/share/PatchCue/news.sqlite3`; override `--news-db FILE` | SQLite, `application_id` `1346588238`, schema version 3; directory created 0700 and files 0600 on POSIX; lock sidecar `<db>.lock` |
 | Reader database contents | `news_state` (prefs, topics, muted topics, up to 12 private keywords, source cache, saved, hidden/skipped, opened, less, note up to 4,000 chars, connections, activity summaries/health, project decisions); `news_library` + optional FTS5 index (public article title, summary, URL, source, time, topics, kind) | The archive grows as feeds refresh; it is readable via search; the DB is not encrypted |
 | Reader draft note | Browser `sessionStorage` key `patchcue.note.draft` in the current tab | Kept until saved, cleared or the tab closes; the saved note is in `news_state` |
 | Reader backups | `<news-db folder>/backups/Dawnfold-YYYYMMDD-HHMMSS-ffffff.sqlite3` and `before-install-*.sqlite3` | Full copies of the private DB, including notes and connection data; no automatic deletion and no UI delete; a safety copy is made before every restore |
@@ -271,9 +270,9 @@ private per-user directory, never a shared, synced or code-repository path.
   paths, notes, conversation content or upstream excerpts. JSON does leave
   the matched project/feature names and local package versions in stdout, so
   shell history, CI logs and redirects should be handled as private.
-- **No reader JSON export exists in this snapshot.** Do not describe or rely
-  on one; any future machine-readable edition export must omit note, project,
-  keyword, path and reason fields while keeping public story fields.
+- **Portable reader exports** include each story’s ID, title, publisher excerpt, canonical URL, source, publication time and kind. The export uses a separate public projection from the local reader and backup formats.
+- **Project authorization** is stored in an owner-only permission file outside SQLite. Restored connections require confirmation before reading can resume.
+- **Model review** sends the public excerpts in the confirmed preview to the chosen provider. Session keys stay in service memory. The macOS Keychain option stores a key for the current local reader. [Model configuration](docs/model-integration.md)
 
 ## Diagnostics with no live data
 

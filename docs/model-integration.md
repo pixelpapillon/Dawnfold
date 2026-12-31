@@ -1,108 +1,82 @@
-# Reading models
+# Report comparisons and reading models
 
-Dawnfold's standard edition uses local selection rules, publisher summaries and
-local reading feedback. The reading model is an optional provider for single-story
-briefs and on-demand edition reviews. It starts Off. Feed collection, recommendation, and saved editions work
-with the model off or unavailable.
+Open a story’s options and choose **Compare reports**. Dawnfold
+looks for earlier coverage in the last 14 days and shows the publisher
+excerpts it can compare. On Today, a newer observation of the same report can
+appear alongside the printed version. Previous editions retain their original
+text and source links.
 
-## Setup
+The comparison works with the model Off, the default for every new reader.
+An incomplete, missing or unverified excerpt stays visible with its source
+link and an explanation of the evidence gap.
 
-Open **Settings → Reading model**. Choose a provider, enter the exact model ID,
-and pick the brief language. **Test model** makes one inference request using
-synthetic text. **Save model** applies the settings. A failed test is separate
-from saving the profile.
+## Optional model setup
 
-- **Ollama** uses the Ollama service on this computer and a downloaded model.
-  Disable cloud features in Ollama for local-only inference. Dawnfold does not
-  download or start models. See [the Ollama local FAQ](https://docs.ollama.com/faq).
-- **DeepSeek**, **OpenAI** and **Anthropic** use their official API endpoints. A key entered in
-  the UI stays in the running Dawnfold service's memory. A shell or launcher can
-  alternatively supply `DAWNFOLD_DEEPSEEK_API_KEY`, `DAWNFOLD_OPENAI_API_KEY` or
-  `DAWNFOLD_ANTHROPIC_API_KEY` to that process. The UI's session key takes
-  precedence. A connected coding assistant does not grant model API access.
+Open **Settings → Reading model**. Choose a provider and enter the provider’s
+exact model ID. **Test model** sends a short synthetic prompt to the selected
+provider. **Save model** applies the configuration.
 
-Open an article's options, select **AI reading brief**, and choose to generate.
-For a cloud provider, the button names the recipient before sending the public
-headline and publisher summary. A brief identifies its model and source scope.
-Provider data retention and account charges follow that provider's terms.
+- **Ollama** uses the service on your device and a downloaded model. Disable
+  Ollama cloud features for local-only inference. [Ollama local FAQ](https://docs.ollama.com/faq)
+- **DeepSeek**, **OpenAI** and **Anthropic** use their official API endpoints.
+  Enter the provider’s API key for the current session. On macOS, you can
+  choose **Save this key in macOS Keychain**. A shell or launcher can also supply
+  `DAWNFOLD_DEEPSEEK_API_KEY`, `DAWNFOLD_OPENAI_API_KEY` or
+  `DAWNFOLD_ANTHROPIC_API_KEY`. Dawnfold checks the session key, Keychain and
+  the environment in that order. [DeepSeek model IDs](https://api-docs.deepseek.com/quick_start/pricing/)
 
-**DeepSeek** defaults to `deepseek-flash`. Choose `deepseek-v4-pro` to use Pro.
-Both use the official chat endpoint with thinking disabled and JSON mode for
-edition review. See [model IDs](https://api-docs.deepseek.com/quick_start/pricing/)
-and [JSON output](https://api-docs.deepseek.com/guides/json_mode/).
+## Review source excerpts
 
-## Reviewing a published edition
+1. Open a report comparison with usable source material, then choose
+   **Review with model…**. The preview lists the provider, model and exact
+   excerpts available for review.
+2. Choose the send button labeled with your provider to send that request once. The provider receives public
+   headlines and publisher excerpts under request-local IDs. Provider
+   retention and account charges follow the provider’s terms.
+3. Read the passages selected from the two reports, then use the original
+   links below them to check the wider context. Dawnfold copies the wording
+   from the publisher excerpts and checks that at least one selected
+   passage differs across the two summaries.
+4. Choose **Cancel review** or close the comparison to discard its preview or cancel its result. A canceled,
+   expired or failed request leaves the local excerpts available.
 
-Open **Today → Review edition…** and confirm the provider. One request covers
-up to six visible stories. It includes request-local IDs, headlines and publisher
-excerpts, plus at most one related report from the preceding 14 days per story.
-The service resolves the visible IDs and checks the model profile before sending.
-Project paths, assistant prompts, reader notes, feedback and local IDs stay local.
-A provider failure leaves the published edition available.
+Project paths, assistant prompts, notes, reading feedback and library IDs stay
+on the device. Model review is a reading action. Selecting stories, refreshing
+sources, opening a comparison and exporting an edition run locally.
 
-Expand **Sources** to compare the brief with the original text. Scores describe
-public importance on a 0–10 scale. Local validation checks IDs, score bounds,
-quoted substrings and numeric tokens. It cannot establish semantic entailment.
-Background is a dated excerpt from an earlier publisher summary with a local
-source link. Weak matches and unverifiable passages are omitted. Each missing
-brief falls back to its publisher summary.
+## Service behavior
 
-A difference of three points or more can suggest one adjacent swap between
-ordinary reading or general-news articles. World, discovery, keyword, project,
-recurring, followed and tracked stories stay in their positions. Only **Apply
-suggested order** commits the new revision. The service stores the proposed
-order in memory, checks the edition and provider again and consumes the proposal
-once. The publication timestamp is preserved. No generated text or scores are
-written to the edition, backups or portable exports.
+The preview freezes the outbound payload and expires after a short interval. A
+single confirmation can send it. A change to the relevant evidence, edition or
+model invalidates a pending result. Closing the panel prevents a late result
+from appearing. A request already sent to a provider may still finish there.
 
-## Implementation boundaries
+Cloud endpoints are fixed and requests reject redirects. The Ollama connection
+uses the loopback address and bypasses system proxies. The gateway bounds
+response time, response size and output length. A failure shows the local
+comparison and leaves the choice to start another review with the reader.
 
-- `model_settings.py` validates provider, model ID, and brief language. It builds
-  the probe and article inputs from separate allowlists. Only the preferences
-  are stored in the database. Keys and generated briefs stay out of exports and
-  backups. The selected article has no access to tool calls or private context.
-- `model_gateway.py` maps the task to Ollama Chat, DeepSeek or OpenAI Chat
-  Completions, or Anthropic Messages. Endpoints are fixed, redirects are rejected, and the
-  local transport bypasses system proxies. The gateway uses bounded text,
-  response bytes and request timeouts. It returns a safe diagnostic on errors,
-  and does not automatically retry or switch providers.
-- The loopback service accepts only its normal same-origin JSON writes and lets
-  one inference request run per service at a time. It resolves article IDs
-  server-side. Selecting a provider, loading a page, refreshing a feed, reading
-  a snapshot, and exporting a portable edition issue no inference requests.
-- The article options keep publisher text separate from AI output. A failed or
-  disabled provider leaves the local article and edition readable. Cloud opt-in
-  is per brief. A model profile from another window must be reloaded.
+The model returns request-local reference IDs and a controlled hint. Dawnfold
+checks that the IDs belong to the correct report and copies the chosen source
+text. The published order and summaries come from the local edition. Credentials
+and model responses stay out of backups and portable exports.
 
-## Evaluation
+## Verification
 
-Run `python3 -m unittest tests.test_editorial_corpus tests.test_editorial_api
-tests.test_editorial_replay tests.test_event_links` for synthetic, offline
-tests. These cover two 14-day readers, shuffled candidate pools, historical
-evidence, bilingual summaries, conflicts, private context, malformed output,
-provider changes and simultaneous confirmations. The DSH import preview uses
-only appended human messages. Epoch milliseconds are converted to seconds for
-recent-day and direction counts. A preview changes no subscriptions.
+Run the loopback HTTP tests with synthetic reports and a mocked model transport.
 
-For ranking research, [MIND](https://msnews.github.io/) provides impression
-and click labels, and [EB-NeRD](https://github.com/jppol-ai/ebnerd-benchmark)
-adds behavior and article metadata. For evaluating contextual excerpts, see
-[background summaries](https://github.com/amazon-science/background-summaries)
-and [news timelines](https://github.com/complementizer/news-tls).
-These datasets are separate from the synthetic tests and require their own
-access and usage terms. Click metrics and quote matching measure different
-properties. Neither gives an estimate of reader satisfaction on its own.
+```sh
+python3 -m unittest discover -s tests -p 'test_vnext*.py'
+```
 
-Horizon separates provider configuration from editorial profiles.
-Readwise and NewsBlur provide article-level AI actions. OpenCode and Codex
-separate provider identity from project scope. Google and Meta describe
-multi-stage recommendation, where application rules can cap the influence of
-one scoring stage.
+The suite covers frozen editions, changed observations, exact preview-to-request
+matching, single confirmation, cancellation, provider changes, and connected
+project permissions after a restore.
 
-- [Horizon processing profiles](https://github.com/Thysrael/Horizon/blob/main/docs/profiles.md)
-- [NewsBlur Ask AI](https://blog.newsblur.com/2026/01/16/ask-ai/)
-- [Readwise Ghostreader](https://docs.readwise.io/reader/guides/ghostreader/overview)
-- [OpenCode providers](https://opencode.ai/docs/providers/)
-- [Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference)
-- [Google recommendation stages](https://developers.google.com/machine-learning/recommendation/overview/types)
-- [Meta Instagram Explore](https://engineering.fb.com/2023/08/09/ml-applications/scaling-instagram-explore-recommendations-system/)
+For further evaluation, distinguish click data from source-evidence accuracy.
+MIND and EB-NeRD provide impression and behavior data. The background-summary
+and news timeline projects offer corpora for checking historical coverage. Each
+dataset has separate access and usage terms. [MIND](https://msnews.github.io/) ·
+[EB-NeRD](https://github.com/jppol-ai/ebnerd-benchmark) ·
+[Background summaries](https://github.com/amazon-science/background-summaries) ·
+[News timelines](https://github.com/complementizer/news-tls)

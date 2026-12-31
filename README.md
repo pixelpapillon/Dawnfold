@@ -16,24 +16,22 @@ Click the little paper tab to unfold today's edition. Read six stories over coff
 
 ## Install on Mac
 
-[**Download Dawnfold for Apple Silicon**](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.5.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) · [Release notes and checksum](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.5.0-mac.1)
+On Apple Silicon with macOS 14 or later, open the disk image and drag **Dawnfold** into **Applications**. The app includes Python. The preview uses an ad-hoc signature. If macOS blocks the app, build it locally with the commands below. [Download Dawnfold 0.6.0 for Apple Silicon](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) · [Release notes and checksum](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.6.0-mac.1)
 
-On macOS 14 or later, open the disk image, drag **Dawnfold** into **Applications**, then open it. The app includes Python. This preview uses a local signature. If macOS blocks the download, use the local build below.
+```sh
+git clone --depth 1 --branch v0.6.0-mac.1 https://github.com/pixelpapillon/Dawnfold.git
+cd Dawnfold
+bash platforms/macos/install.sh
+```
 
 ### Installing with an AI assistant
 
 Ask your assistant to **install Dawnfold on this Mac and walk me through the choices**. The assistant can follow these steps directly.
 
 1. Check for Apple Silicon, macOS 14+ and Apple's command line tools. If Dawnfold is already installed, open it and ask before replacing anything.
-2. On a new installation, run the commands below. The installer verifies the bundled runtime, builds the app in a temporary directory, installs it in the user's Applications folder and opens it.
+2. On a new installation, use the commands above to get the tagged source and install it. The installer verifies the bundled runtime, builds the app in a temporary directory, installs it in the user's Applications folder and opens it.
 3. Ask **“Would you like to connect Codex, Claude Code or OpenCode? Which project folder?”** Leave it off by default. Only connect the exact folder the reader selects. Ask separately whether those topics should shape Today.
 4. Ask **“Would you like to configure a reading model now, or start with the daily paper?”** Offer Ollama or a supported API. Let the reader enter any API key in the app. Do not request a key in chat or reuse an assistant's credentials.
-
-```sh
-git clone --depth 1 --branch v0.5.0-mac.1 https://github.com/pixelpapillon/Dawnfold.git
-cd Dawnfold
-bash platforms/macos/install.sh
-```
 
 **Read today's paper** starts with public feeds and local reading feedback. You can make both choices later in Settings. [Mac installation guide](platforms/macos/README.md) · [Assistant instructions](AGENTS.md)
 
@@ -45,32 +43,31 @@ Imagine you follow astronomy. The first story might be about a telescope. The ne
   The default edition makes room for two world stories and one discovery when
   the feeds have enough material. Drag **Exploration** to preview up to three
   discoveries before saving.
-- **Teach it by reading.** Opening an original, saving a story and skipping one
-  shape future editions. A save carries more weight than a read. The influence
-  fades over 90 days.
+- **Teach it by reading.** Opening and saving stories build a local profile
+  of the topics and terms you read. Skipping hides that story. Use **Show less**
+  to reduce a topic for 14 days.
 - **Follow a story over time.** Pick **Track this story** from the ··· menu.
   When a later report looks related, Dawnfold links back to the earlier one.
-  Search your local archive or revisit the last 60 days under **Past editions**.
+  Choose **Compare reports** to read the earlier and current publisher excerpts.
+  Browse past editions from Settings.
 - **Set the type.** Choose Receipt, Editorial, Terminal, Quiet or Workspace.
   Each theme remembers whether you prefer headlines first or full summaries.
 
 ## Bring a project into the mix
 
-If you're building a search tool, your recent work can help Dawnfold pick a story about retrieval. Go to **Settings → Connected assistants & projects**, choose a folder for **Codex**, **Claude Code** or **OpenCode**, then enable **Use project and recurring topics in Today**.
+If you're building a search tool, your recent work can help Dawnfold pick a story about retrieval. Go to **Settings → Connected assistants & projects**, choose a folder for **Codex**, **Claude Code** or **OpenCode**, then enable **Use project interests in Today**.
 
-Dawnfold keeps topic signals on your device. Pause a project while you take a break, mark it complete when you ship, or disconnect it to clear its signals. You can also paste your own messages or import a **DeepSeek Harness** `session.v4.jsonl` file and choose which suggested topics to follow.
+Dawnfold keeps interest signals on your device. Project terms can bring at most one new story into an edition. Pin or ignore a term in **Project interests**, or disconnect a folder to remove its contribution. You can also paste your own messages or import a **DeepSeek Harness** `session.v4.jsonl` file and choose which suggested topics to follow.
 
 ## Ask for a second reading
 
-In **Settings → Reading model**, choose **Ollama**, **DeepSeek**, **OpenAI** or **Anthropic**. Test the connection with a sample and pick English or Simplified Chinese for the briefs. For DeepSeek, start with `deepseek-flash`.
+Choose **Compare reports** from a story’s ··· menu to read both available reports. The comparison works with the model off.
 
-Open a single story's **AI reading brief** or choose **Review edition…** in Today. The review pairs a short brief and a public importance score with an excerpt you can check against the source. When a related report is available from the past two weeks, you can open its dated source alongside today's story.
-
-Cloud requests need your confirmation. Dawnfold sends public headlines and summary excerpts. Your notes, reading history and project conversations stay local. A proposed change to the order takes effect only if you approve it. [Model setup and review rules](docs/model-integration.md)
+For help locating the evidence, configure **Ollama**, **DeepSeek**, **OpenAI** or **Anthropic** in **Settings → Reading model**. Open the comparison and choose **Review with model…**, then check the exact publisher excerpts before sending. The app shows the selected source wording alongside the local comparison. [Model setup and review rules](docs/model-integration.md)
 
 ## How it works
 
-The local Python service collects RSS and Atom feeds, groups overlapping coverage and stores articles in SQLite. The [selector](patchcue/selection.py) uses your preferences and local signals to put together a daily edition. Background refreshes can fill a gap without moving the stories you've already seen. The [editorial pass](patchcue/editorial.py) runs on the published edition when you ask for it.
+The local Python service collects RSS and Atom feeds, groups overlapping coverage and stores articles in SQLite. The [selector](patchcue/selection.py) uses your preferences and local signals to put together a daily edition. Background refreshes can fill a gap without moving the stories you've already seen. Article observations record edits from each feed, and each edition retains the excerpts it was published with.
 
 The Mac sidebar uses AppKit and WKWebView. The browser, command line and phone export all use that edition. [Architecture](docs/architecture.md) · [Security and data handling](SECURITY.md)
 

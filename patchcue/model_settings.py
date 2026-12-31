@@ -42,6 +42,25 @@ def saved_preferences(state):
         return dict(DEFAULT)
 
 
+def request_profile(config):
+    """Validate the gateway-facing provider/model pair without UI-only fields."""
+    if not isinstance(config, dict):
+        raise Invalid("Choose a supported model provider.")
+    provider = config.get("provider")
+    model = config.get("model")
+    if provider not in {"ollama", "openai", "deepseek", "anthropic"}:
+        raise Invalid("Choose a supported model provider.")
+    if not isinstance(model, str) or not MODEL_ID.fullmatch(model.strip()):
+        raise Invalid("Enter a valid model ID.")
+    model = model.strip()
+    if provider == "deepseek" and model not in DEEPSEEK_MODELS:
+        raise Invalid("Choose a supported DeepSeek model.")
+    ollama_tag = model.rsplit(":", 1)[-1].lower()
+    if provider == "ollama" and (ollama_tag == "cloud" or ollama_tag.endswith("-cloud")):
+        raise Invalid("Choose a downloaded Ollama model.")
+    return {"provider": provider, "model": model}
+
+
 def key_value(value):
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= 512:
         raise Invalid("Enter a valid model API key.")
@@ -59,6 +78,10 @@ def test_messages():
 
 
 def briefing_messages(story, language):
+    if language not in LANGUAGES:
+        raise Invalid("Choose a supported output language.")
+    if not isinstance(story, dict):
+        raise Invalid("This story has no publisher summary to brief.")
     summary = story.get("summary")
     if not isinstance(summary, str) or not summary.strip():
         raise Invalid("This story has no publisher summary to brief.")

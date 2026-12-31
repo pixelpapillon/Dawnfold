@@ -38,6 +38,7 @@ class ReadingModel(unittest.TestCase):
     def test_settings_are_key_free_and_model_requests_are_explicit(self):
         with patch.dict("os.environ", {}, clear=True):
             config = self.save_cloud()
+            self.assertIsInstance(config.pop("keychainAvailable"), bool)
             self.assertEqual(config, {**PROFILE, "credential": "session"})
             self.assertEqual(self.room.read()["model_preferences"], PROFILE)
             self.assertNotIn(KEY.encode(), self.path.read_bytes())

@@ -30,6 +30,14 @@ class EventLinks(unittest.TestCase):
         current = item("new", "Leaders announce a new plan", "2026-12-21", 200)
         self.assertIsNone(earlier(current, [old], "2026-12-21"))
 
+    def test_conflicting_named_datelines_do_not_link_same_named_bridges(self):
+        old = item("old", "Oak River Bridge remains closed | Lakewood", "2026-12-20", 100)
+        current = item("new", "Oak River Bridge scheduled to reopen | Fairview", "2026-12-21", 200)
+        editions = {"2026-12-20": [old]}
+        self.assertIsNone(earlier(current, editions, "2026-12-21"))
+        current["title"] = "Oak River Bridge scheduled to reopen | Lakewood"
+        self.assertEqual(earlier(current, editions, "2026-12-21")["id"], "old")
+
     def test_chronology_window_and_versions(self):
         old = item("old", "Mars rover Perseverance finds a crater", "2026-12-01", 100,
                    version=1)

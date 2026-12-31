@@ -4,7 +4,7 @@ The Mac sidebar is an AppKit panel with a WKWebView reader. Click the tab at the
 
 ## Install the preview
 
-[Download the Apple Silicon disk image](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.5.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) for macOS 14+. Drag Dawnfold into Applications and open it. The preview includes a private Python 3.13 runtime. It uses ad-hoc signing and has no Apple notarization ticket. If your Mac declines to open it, build locally.
+On macOS 14 or later, drag Dawnfold into Applications and open it. The preview includes a bundled Python 3.13 runtime. It uses ad-hoc signing and has no Apple notarization ticket. If your Mac declines to open it, build locally. [Download the Apple Silicon disk image](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg)
 
 ## Install from the checkout
 
@@ -21,8 +21,8 @@ To build without installing, run `bash platforms/macos/build.sh --bundle`. To us
 ## First launch
 
 - **Read today's paper** uses public feeds. Press Esc to close a dialog or fold the paper away.
-- **Choose an assistant** opens a project picker. Choose Codex, Claude Code or OpenCode and one folder. Selecting a folder fills in the path. **Connect folder** starts reading that project's activity. **Use project and recurring topics in Today** is a separate switch.
-- **Set up a model** opens the optional [reading model settings](../../docs/model-integration.md). Choose local Ollama or a cloud API. Pasted keys last for the current service session.
+- **Choose an assistant** opens a project picker. Choose Codex, Claude Code or OpenCode and one folder. Selecting a folder fills in the path. **Connect folder** starts reading that project's activity. **Use project interests in Today** is a separate switch.
+- **Set up a model** opens the optional [reading model settings](../../docs/model-integration.md). Choose local Ollama or a cloud API. Pasted keys last for the current service session unless you choose to store the key in Keychain.
 
 Right-click the tab for browser access, reconnect and quit. The app uses the same local database as the CLI at `~/.local/share/PatchCue/news.sqlite3`. It starts its own loopback service when port 8765 is free and stops only the service it started.
 

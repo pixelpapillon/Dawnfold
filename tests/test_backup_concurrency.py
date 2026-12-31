@@ -383,13 +383,12 @@ class RestoreLockTests(unittest.TestCase):
             return [("I follow climate and public transit.", now)]
 
         self.room.adapters = {"opencode": adapter}
-        self.room.write(note="latest before restore", connections=[{
-            "id": "synthetic-connection",
-            "project": "synthetic-project",
-            "host": "opencode",
-            "root": str(self.tmp),
-            "label": "Synthetic project",
-        }])
+        self.room.write(note="latest before restore")
+        self.room.change_connections({
+            "operation": "add", "host": "opencode",
+            "directory": str(self.tmp), "label": "Synthetic project",
+        })
+
         def climate_collector(keys):
             return {key: [make_story(2, "Climate policy update")]
                     if key == "bbc" else None for key in keys}
@@ -438,8 +437,8 @@ class RestoreLockTests(unittest.TestCase):
         self.assertEqual(len(new_names), 1)
         safety = read_state(self.room.backup_dir / new_names.pop())
         self.assertEqual(safety["note"], "latest before restore")
-        self.assertEqual(safety["connections"][0]["id"], "synthetic-connection")
-        self.assertTrue(safety["activity_summaries"]["synthetic-connection"]["days"])
+        self.assertEqual(safety["connections"][0]["root"], str(self.tmp.resolve()))
+        self.assertTrue(safety["activity_summaries"][safety["connections"][0]["id"]]["days"])
         self.assertEqual(
             safety["cache"]["bbc"]["stories"][0]["title"], "Climate policy update"
         )
@@ -520,7 +519,7 @@ class RejectedRestoreTests(unittest.TestCase):
              lambda path: make_sqlite_backup(path, application_id=NEWS_DB_ID + 1),
              "Backup belongs to a different application."),
             ("PatchCue-20260101-010200-000004.sqlite3",
-             lambda path: make_sqlite_backup(path, version=NEWS_SCHEMA_VERSION - 1),
+             lambda path: make_sqlite_backup(path, version=0),
              "Backup database version is not supported."),
             ("PatchCue-20260101-010200-000005.sqlite3",
              lambda path: make_sqlite_backup(path, version=NEWS_SCHEMA_VERSION + 1),

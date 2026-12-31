@@ -114,11 +114,18 @@ def rank_topics(parts):
     return sorted(score, key=lambda topic: (-score[topic], topic))
 
 
-def plain(value, limit):
+def _readable(value):
     value = clean_text(value)
     value = "".join(char for char in value if char.isspace() or unicodedata.category(char)[0] != "C")
-    value = " ".join(value.split())
+    return " ".join(value.split())
+
+
+def plain(value, limit):
+    value = _readable(value)
     return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+
+
+SUMMARY_LIMIT = 210
 
 
 def canonical(link):
@@ -195,9 +202,13 @@ def parse_feed(key, xml):
             if not description and kind == "video":
                 description = next((child.text or "" for child in node.iter()
                                     if child.tag.endswith("}description")), "")
-            summary = plain(description, 210)
+            raw_summary = _readable(description)
+            summary = (raw_summary if len(raw_summary) <= SUMMARY_LIMIT
+                       else raw_summary[:SUMMARY_LIMIT - 1].rstrip() + "…")
+            summary_truncated = len(raw_summary) > SUMMARY_LIMIT
             if len(summary) <= len(title) + 13 and title in summary:
                 summary = ""
+                summary_truncated = False
             categories = " ".join((child.text or child.get("term", ""))
                                   for child in children(node, ("category",)))
             topics = identify(title) or identify(categories) or identify(summary) or [default_topic]
@@ -208,6 +219,7 @@ def parse_feed(key, xml):
                 "id": hashlib.sha256(url.encode()).hexdigest()[:24],
                 "url": url, "title": title, "summary": summary, "at": published,
                 "source": key, "topics": topics, "kind": kind,
+                "summaryTruncated": summary_truncated,
             })
         except (TypeError, ValueError, OverflowError, OSError):
             continue

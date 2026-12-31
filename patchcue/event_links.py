@@ -74,6 +74,7 @@ def conflicting_anchors(left, right):
     """Reject conflicting named locations or numbered services when both are explicit."""
     for pattern in (
         r"\b(?:in|near|at|from) ([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})\b",
+        r"\|\s*([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})\s*$",
         r"\b(?:route|line|flight|train) [A-Za-z]*([0-9]+)\b",
         r"([0-9]+)号线",
     ):

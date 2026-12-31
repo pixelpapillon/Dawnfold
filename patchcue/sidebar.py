@@ -14,7 +14,18 @@ from importlib.resources import files
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import activity, backup, connectors, editorial, library, model_settings, reading
+from . import (
+    activity,
+    backup,
+    connectors,
+    editor_tasks,
+    editorial,
+    event_links,
+    library,
+    model_settings,
+    reading,
+    selection,
+)
 from .core import DAY, Invalid
 from .news import (
     ARCHIVED_SOURCES,
@@ -30,8 +41,8 @@ from .news import (
     group_stories,
     import_text,
     rank_topics,
-    select_issue,
 )
+from .publication import prior_coverage
 from .retry import MAX_RETRY_AFTER, retry_delay
 
 ASSETS = {
@@ -42,6 +53,7 @@ ASSETS = {
     "/desk.css": ("desk.css", "text/css"),
     "/panel.js": ("panel.js", "text/javascript"),
     "/model-panel.js": ("model-panel.js", "text/javascript"),
+    "/report-panel.js": ("report-panel.js", "text/javascript"),
     "/layout.css": ("layout.css", "text/css"),
     "/receipt.css": ("receipt.css", "text/css"),
     "/receipt-paper.webp": ("receipt-paper.webp", "image/webp"),
@@ -50,7 +62,7 @@ DEFAULTS = {"topics": [], "muted": [], "explore": 1, "sources": DEFAULT_FEEDS}
 MAX_INPUT = 2 * 1024 * 1024
 MAX_NOTE_LENGTH = 4000
 NEWS_DB_ID = 1346588238
-NEWS_SCHEMA_VERSION = 2
+NEWS_SCHEMA_VERSION = 3
 ACTIVITY_INTERVAL = 180
 REFRESH_HEARTBEAT = 60
 REFRESH_RETRY_FLOOR = 1
@@ -165,6 +177,11 @@ def preferences(payload):
     if type(level) is not int or not 0 <= level <= 3:
         raise Invalid("Choose an exploration level from 0 to 3.")
     result["explore"] = level
+    fill = payload.get("generalFill", False)
+    if type(fill) is not bool:
+        raise Invalid("Choose whether regular news may fill open places.")
+    if fill:
+        result["generalFill"] = True
     result["topics"] = [key for key in result["topics"] if key not in result["muted"]]
     terms = payload.get("keywords", [])
     if not isinstance(terms, list) or len(terms) > 12:
@@ -273,6 +290,10 @@ class Newsroom:
         self.model_slot = threading.BoundedSemaphore(1)
         self.model_key = None
         self.pending_review = None
+        self.review_generation = 0
+        self.model_generation = 0
+        self.evidence_tasks = editor_tasks.Registry(ttl=300)
+        self.evidence_input = None
         self.refresh_changed = threading.Event()
         self.refresh_after_restore = False
         with self.lock:
@@ -317,7 +338,9 @@ class Newsroom:
 
     def read(self):
         with self.lock, closing(sqlite3.connect(self.path)) as conn:
-            return self.read_state(conn)
+            state = self.read_state(conn)
+        state["_active_grants"] = sorted(self._active_grants(state))
+        return state
 
     @staticmethod
     def read_state(conn):
@@ -327,17 +350,56 @@ class Newsroom:
             "prefs": DEFAULTS, "cache": {}, "saved": {}, "hidden": {}, "opened": {}, "less": {},
             "checked": "", "checked_sources": [], "updated": 0, "paused_connections": [],
             "activity_epochs": {}, "reading_feedback": {}, "tracked_stories": {},
-            "daily_editions": {}, **state,
+            "daily_editions": {}, "edition_revisions": {}, **state,
         }
 
     def write(self, *, articles=(), observed_at=None, **changes):
         with self.lock, closing(sqlite3.connect(self.path)) as conn, conn:
+            library.put(conn, articles, observed_at=observed_at)
+            edition = changes.get("daily_editions", {}).get(_today())
+            if edition and "committedAt" in edition:
+                for story in edition["stories"]:
+                    if "versionId" in story:
+                        continue
+                    for observed in library.observations(conn, story["id"], before=edition["committedAt"] + 1):
+                        if all(story.get(key) == observed.get(key)
+                               for key in ("title", "summary", "source", "at")):
+                            story.update({key: observed[key] for key in
+                                          ("versionId", "observedAt", "observationId", "summaryTruncated")
+                                          if key in observed})
+                            break
+            if observed_at is not None and observed_at > 60 * DAY:
+                self._prune_article_versions(conn, changes, observed_at)
             conn.executemany("REPLACE INTO news_state VALUES (?,?)", [
                 (key, json.dumps(value, ensure_ascii=False)) for key, value in changes.items()
             ])
-            library.put(conn, articles, observed_at=observed_at)
         if {"cache", "checked", "checked_sources", "prefs"} & changes.keys():
             self.refresh_changed.set()
+
+    @staticmethod
+    def _prune_article_versions(conn, changes, now):
+        day = now // DAY
+        previous = conn.execute(
+            "SELECT value FROM news_state WHERE key = 'last_version_trim'",
+        ).fetchone()
+        if previous and json.loads(previous[0]) == day:
+            return
+        protected = set()
+        for key in ("daily_editions", "edition_revisions", "saved", "tracked_stories"):
+            stored = conn.execute("SELECT value FROM news_state WHERE key = ?", (key,)).fetchone()
+            data = changes.get(key, json.loads(stored[0]) if stored else {})
+            def visit(value):
+                if isinstance(value, dict):
+                    if type(value.get("versionId")) is int:
+                        protected.add(value["versionId"])
+                    for item in value.values():
+                        visit(item)
+                elif isinstance(value, list):
+                    for item in value:
+                        visit(item)
+            visit(data)
+        library.prune_versions(conn, now - 60 * DAY, protected=protected)
+        changes["last_version_trim"] = day
 
     def has_refresh_state(self):
         """Return True when preferences or edition state have been persisted."""
@@ -350,6 +412,45 @@ class Newsroom:
     def search(self, payload):
         with self.lock, closing(sqlite3.connect(self.path)) as conn:
             return library.search(conn, payload, int(time.time()), indexed=self.indexed)
+
+    @property
+    def grant_path(self):
+        return self.path.with_suffix(".grants.json")
+
+    def _active_grants(self, state):
+        from . import grants
+
+        try:
+            entries = grants.load(self.grant_path) or {}
+        except Invalid:
+            return set()
+        return {
+            row["id"] for row in state.get("connections", ())
+            if grants.entry_matches(entries.get(row["id"]), row)
+        }
+
+    def _project_term_key(self):
+        path = self.path.with_suffix(".terms.key")
+        with self.lock:
+            try:
+                if path.is_symlink():
+                    return None
+                with path.open("rb") as stream:
+                    key = stream.read(33)
+                return key if len(key) == 32 else None
+            except FileNotFoundError:
+                try:
+                    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "wb") as stream:
+                        key = secrets.token_bytes(32)
+                        stream.write(key)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    return key
+                except OSError:
+                    return None
+            except OSError:
+                return None
 
     def sync_activity(self, stopping=None):
         with self.activity_lock:
@@ -364,12 +465,17 @@ class Newsroom:
                 with self.lock:
                     state = self.read()
                     if (ident in state.get("paused_connections", ()) or
-                            not any(row["id"] == ident for row in state.get("connections", []))):
+                            ident not in state["_active_grants"]):
                         continue
                     epoch = state.get("activity_epochs", {}).get(ident, 0)
+                    term_key = self._project_term_key()
                 try:
                     messages = self.adapters[connection["host"]](connection["root"], now)
-                    evidence = activity.observe(messages, now)
+                    evidence = activity.observe(messages, now, term_key=term_key)
+                    if term_key is None:
+                        for row in evidence["days"].values():
+                            row["terms"] = {key: value for key, value in row.get("terms", {}).items()
+                                            if key in activity.KNOWN_TERMS}
                     status = "ready" if evidence["days"] else "empty"
                 except connectors.UNAVAILABLE:
                     evidence = None
@@ -382,7 +488,7 @@ class Newsroom:
                     state = self.read()
                     if (ident in state.get("paused_connections", ()) or
                             state.get("activity_epochs", {}).get(ident, 0) != epoch or
-                            not any(row["id"] == ident for row in state.get("connections", []))):
+                            ident not in state["_active_grants"]):
                         continue
                     summaries = state.get("activity_summaries", {})
                     health = state.get("activity_health", {})
@@ -395,6 +501,8 @@ class Newsroom:
                     self.write(activity_summaries=summaries, activity_health=health)
 
     def change_connections(self, payload):
+        from . import grants
+
         operation = payload.get("operation")
         with self.lock:
             state = self.read()
@@ -406,6 +514,8 @@ class Newsroom:
                     raise Invalid("Disconnect a folder before adding another connection.")
                 if any(row["host"] == entry["host"] and row["project"] == entry["project"] for row in connections):
                     raise Invalid("This assistant is already connected for that folder.")
+                entries = grants.load(self.grant_path) or {}
+                grants.save(self.grant_path, {**entries, entry["id"]: entry})
                 connections.append(entry)
                 self.write(connections=connections)
             elif operation == "remove":
@@ -413,6 +523,9 @@ class Newsroom:
                 entry = next((row for row in connections if ident == row["id"]), None)
                 if entry is None:
                     raise Invalid("This connection is no longer available.")
+                entries = grants.load(self.grant_path) or {}
+                entries.pop(ident, None)
+                grants.save(self.grant_path, entries)
                 connections.remove(entry)
                 epochs = state.get("activity_epochs", {})
                 epochs.pop(ident, None)
@@ -427,6 +540,16 @@ class Newsroom:
                            activity_epochs=epochs,
                            activity_summaries=summaries, activity_health=health,
                            project_decisions=decisions)
+            elif operation == "authorize":
+                ident = payload.get("id")
+                existing = next((row for row in connections if row["id"] == ident), None)
+                if not existing or ident in state["_active_grants"]:
+                    raise Invalid("Choose a connection awaiting confirmation.")
+                entry = activity.new_connection(existing["host"], existing["root"], existing["label"])
+                entries = grants.load(self.grant_path) or {}
+                entries.pop(ident, None)
+                grants.save(self.grant_path, {**entries, entry["id"]: entry})
+                self.write(connections=[entry if row["id"] == ident else row for row in connections])
             elif operation in ("pause", "resume"):
                 ident = payload.get("id")
                 if not any(row["id"] == ident for row in connections):
@@ -456,6 +579,14 @@ class Newsroom:
                 if type(enabled) is not bool:
                     raise Invalid("Choose whether to use conversation topics in the edition.")
                 self.write(activity_personalize=enabled)
+            elif operation == "interest":
+                project = payload.get("project")
+                if not any(row["project"] == project and row["id"] in state["_active_grants"]
+                           for row in connections):
+                    raise Invalid("Choose an authorized project.")
+                edits = activity.edit_interest(state.get("interest_edits", {}), project,
+                                               payload.get("term"), payload.get("choice"))
+                self.write(interest_edits=edits)
             elif operation != "sync":
                 raise Invalid("Unknown assistant connection action.")
         return self.snapshot()
@@ -503,6 +634,15 @@ class Newsroom:
                 backup.restore(self.path, source, NEWS_DB_ID, NEWS_SCHEMA_VERSION)
                 with closing(sqlite3.connect(self.path)) as conn, conn:
                     self.indexed = library.initialize(conn)
+                restored = self.read()
+                if restored.get("connections") or restored.get("activity_summaries"):
+                    self.write(
+                        connections=[{**row, "id": secrets.token_hex(16)}
+                                     for row in restored.get("connections", ())],
+                        activity_summaries={}, activity_health={}, activity_epochs={},
+                        paused_connections=[], activity_personalize=False, interest_edits={},
+                    )
+                self.write(restore_revision=secrets.token_hex(16))
                 result = self.snapshot()
             except (
                 ValueError, KeyError, TypeError, UnicodeError, RecursionError,
@@ -517,6 +657,10 @@ class Newsroom:
                 raise
             self.model_key = None
             self.pending_review = None
+            self.model_generation += 1
+            self.review_generation += 1
+            self.evidence_tasks.invalidate()
+            self.evidence_input = None
             self.refresh_after_restore = True
             self.refresh_changed.set()
             return result
@@ -540,6 +684,14 @@ class Newsroom:
             return None, "none"
         if self.model_key is not None and self.model_key[0] == provider:
             return self.model_key[1], "session"
+        from . import keychain
+
+        try:
+            stored = keychain.get(provider, self.path)
+        except Invalid:
+            stored = None
+        if stored:
+            return stored, "keychain"
         key = os.environ.get(model_settings.KEY_ENV[provider])
         if key:
             try:
@@ -550,8 +702,11 @@ class Newsroom:
 
     def model_configuration(self):
         with self.lock:
+            from . import keychain
+
             profile = model_settings.saved_preferences(self.read())
-            return {**profile, "credential": self._model_credential(profile["provider"])[1]}
+            return {**profile, "credential": self._model_credential(profile["provider"])[1],
+                    "keychainAvailable": keychain.available()}
 
     def _run_model(self, profile, key, messages, *, max_tokens, json_output=False):
         from .model_gateway import complete
@@ -578,17 +733,29 @@ class Newsroom:
             raise Invalid("This model provider does not use an API key.")
         key = model_settings.key_value(key_input) if key_input is not None else None
         with self.lock:
-            current = model_settings.saved_preferences(self.read())
+            state = self.read()
+            current = model_settings.saved_preferences(state)
             if operation == "save":
                 if payload.get("previous") != current:
                     raise Invalid("The reading model changed in another window. Reopen this panel.")
-                if profile != current:
-                    self.write(model_preferences=profile)
+                from . import keychain
+
+                scope = str(self.path.resolve())
+                if payload.get("rememberKey") is True:
+                    if not key or payload.get("forgetKey") is True:
+                        raise Invalid("Enter a key to save it in the macOS Keychain.")
+                    keychain.store(provider, scope, key)
+                elif payload.get("forgetKey") is True and provider in model_settings.KEY_ENV:
+                    keychain.forget(provider, scope)
+                self.write(model_preferences=profile, model_revision=state.get("model_revision", 0) + 1)
                 if key:
                     self.model_key = (provider, key)
                 elif provider != current["provider"] or payload.get("forgetKey") is True:
                     self.model_key = None
                 self.pending_review = None
+                self.model_generation += 1
+                self.evidence_tasks.invalidate()
+                self.evidence_input = None
                 return self.model_configuration()
             if key is None:
                 key, _ = self._model_credential(provider)
@@ -645,6 +812,9 @@ class Newsroom:
                 visible, state["daily_editions"], edition["day"], profile["language"],
             )
             self.pending_review = None
+            self.review_generation += 1
+            generation = self.review_generation
+            model_revision = state.get("model_revision", 0)
         raw = self._run_model(profile, key, messages, max_tokens=2400, json_output=True)
         reviews = editorial.validate(raw, sources)
         if not reviews:
@@ -652,7 +822,9 @@ class Newsroom:
         order = editorial.proposed_order(visible, reviews) if visible == edition["stories"] else ids
         review_id = None
         with self.lock:
-            if self._review_context(self.read()) != context:
+            latest = self.read()
+            if (self.review_generation != generation or latest.get("model_revision", 0) != model_revision
+                    or self._review_context(latest) != context):
                 raise Invalid("The edition or model changed during review. Try again.")
             if order != ids:
                 review_id = secrets.token_urlsafe(24)
@@ -677,6 +849,132 @@ class Newsroom:
             self.write(daily_editions=editions)
             return self._snapshot(state={**state, "daily_editions": editions})
 
+    def _story_comparison(self, state, ident, day):
+        from . import evidence
+
+        if not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{24}", ident):
+            raise Invalid("Choose an article from your Dawnfold reader.")
+        if not isinstance(day, str) or date.fromisoformat(day).isoformat() != day:
+            raise Invalid("Choose a calendar day.")
+        edition = self._edition(state, day)
+        editions = state["daily_editions"]
+        current = next((row for row in (edition or {}).get("stories", ()) if row["id"] == ident), None)
+        if current is None and day == _today():
+            current = next((row for row in self._snapshot(state=state)["issue"] if row["id"] == ident),
+                           state["saved"].get(ident))
+        with closing(sqlite3.connect(self.path)) as conn:
+            if current is None and day == _today():
+                current = library.get(conn, ident)
+            if current is None:
+                raise Invalid("This story is no longer available in that edition.")
+            earlier = next((dict(row, day=key) for key in sorted(editions, reverse=True)
+                            if key < day and 0 < (date.fromisoformat(day) - date.fromisoformat(key)).days <= 14
+                            for row in editions[key]["stories"]
+                            if row["id"] == ident and row["source"] == current["source"]), None)
+            if earlier is None:
+                earlier = event_links.earlier(current, editions, day)
+            current_issue = day == _today()
+            limit = 12 if earlier is None else 1
+            observations = library.observations(
+                conn, ident, source=current["source"],
+                before=None if current_issue else (edition or {}).get(
+                    "committedAt", (edition or {}).get("publishedAt", 0)) + 1,
+                limit=limit,
+            )
+        if observations:
+            latest = observations[0]
+            stamp = (edition or {}).get("committedAt", (edition or {}).get("publishedAt", 0))
+            same_text = (latest["title"], latest["summary"]) == (current["title"], current["summary"])
+            if current_issue and not same_text and latest["observedAt"] > stamp:
+                earlier, current = current, latest
+            elif earlier is None and same_text:
+                newest = latest["observedAt"]
+                earlier = next((row for row in observations[1:]
+                                if 0 < newest - row["observedAt"] <= 14 * DAY
+                                and (row["title"], row["summary"]) != (current["title"], current["summary"])),
+                               None)
+        return evidence.compare(earlier, current)
+
+    def story_evidence(self, payload):
+        with self.lock:
+            state = self.read()
+            result = self._story_comparison(state, payload.get("id"), payload.get("day", _today()))
+            profile = model_settings.saved_preferences(state)
+            available = profile["provider"] != "off" and result.get("status") == "updated"
+            return {**result, "modelAvailable": available}
+
+    def _evidence_context(self, state, day, comparison):
+        edition = self._edition(state, day) or {}
+        return (self.model_generation, state.get("model_revision", 0),
+                model_settings.saved_preferences(state), edition.get("revision", 0), comparison,
+                state.get("restore_revision"))
+
+    def evidence_preview(self, payload):
+        from . import evidence, model_gateway
+
+        ident, day = payload.get("id"), payload.get("day", _today())
+        with self.lock:
+            state = self.read()
+            comparison = self._story_comparison(state, ident, day)
+            context = self._evidence_context(state, day, comparison)
+            profile = context[2]
+            if profile["provider"] == "off":
+                raise Invalid("Choose a provider in Reading model first.")
+            messages, sources, excerpts = evidence.prepare(comparison)
+            request = model_gateway.prepare(profile, messages, max_tokens=384, json_output=True)
+            token = self.evidence_tasks.reserve(context, request, sources, excerpts)
+            self.evidence_input = (token, ident, day)
+            return {"previewId": token, "provider": profile["provider"], "model": profile["model"],
+                    "excerpts": excerpts}
+
+    def evidence_review(self, payload):
+        from . import evidence, model_gateway
+
+        token = payload.get("previewId")
+        if not isinstance(token, str):
+            raise Invalid("Open the evidence preview again.")
+        if not self.model_slot.acquire(blocking=False):
+            raise Invalid("A model request is already running. Try again when it finishes.")
+        try:
+            with self.lock:
+                target = self.evidence_input
+                if target is None or target[0] != token:
+                    raise Invalid("This evidence preview expired. Open it again.")
+                _, ident, day = target
+                state = self.read()
+                comparison = self._story_comparison(state, ident, day)
+                context = self._evidence_context(state, day, comparison)
+                preview = self.evidence_tasks.claim(token, context)
+                self.evidence_input = None
+                provider = context[2]["provider"]
+                key, _ = self._model_credential(provider)
+                if provider in model_settings.KEY_ENV and not key:
+                    raise Invalid("Enter an API key in Reading model first.")
+            reply = model_gateway.send(preview.request, key)
+            result = evidence.validate(reply, preview.whitelist)
+            with self.lock:
+                state = self.read()
+                comparison = self._story_comparison(state, ident, day)
+                if not self.evidence_tasks.accept(preview, self._evidence_context(state, day, comparison)):
+                    raise Invalid("This evidence review is no longer current.")
+                if not result or not evidence.includes_change(result, comparison):
+                    raise Invalid("The model did not return supported evidence. The excerpts are still available.")
+                return result
+        finally:
+            with self.lock:
+                self.evidence_tasks.cancel(token)
+            self.model_slot.release()
+
+    def evidence_cancel(self, payload):
+        token = payload.get("previewId")
+        if not isinstance(token, str):
+            raise Invalid("Choose the evidence review to cancel.")
+        with self.lock:
+            self.evidence_tasks.cancel(token)
+            if self.evidence_input and self.evidence_input[0] == token:
+                self.evidence_input = None
+        return {"cancelled": True}
+
     def adopt_cached_edition(self):
         """Publish today's cache once when upgrading from a pre-snapshot reader."""
         with self.lock:
@@ -684,9 +982,11 @@ class Newsroom:
             today = _today()
             if state["checked"] != today or not state["updated"] or self._edition(state, today):
                 return
-            issue = self.compose(state, use_saved=False)["issue"]
-            if issue:
-                self.write(daily_editions=self._edition_update(state, issue, today, int(time.time())))
+            plan = self._snapshot(state=state, use_saved=False)
+            if plan["issue"]:
+                changes = self._edition_changes(state, plan["issue"], today, int(time.time()))
+                changes["daily_editions"][today]["missingReason"] = plan["editionInfo"]["reason"]
+                self.write(**changes)
 
     def preview(self, payload):
         """Return the day and issue for an ephemeral exploration level."""
@@ -697,7 +997,8 @@ class Newsroom:
 
     def _snapshot(self, prefs_override=None, *, use_saved=True, state=None):
         state = self.read() if state is None else state
-        return self.compose(state, prefs_override, self.skipped, use_saved=use_saved)
+        term_key = self._project_term_key() if state.get("_active_grants") else None
+        return self.compose(state, prefs_override, self.skipped, use_saved=use_saved, term_key=term_key)
 
     @staticmethod
     def _edition(state, day=None):
@@ -719,14 +1020,30 @@ class Newsroom:
         )
         previous = Newsroom._edition(state, day)
         editions[day]["revision"] = previous.get("revision", 1) + 1 if previous else 1
+        editions[day]["committedAt"] = now
+        editions[day]["policyVersion"] = 2
+        for copy, story in zip(editions[day]["stories"], stories):
+            copy.update({key: story[key] for key in
+                         ("role", "summaryTruncated", "observedAt", "versionId")
+                         if key in story})
         return editions
+
+    @staticmethod
+    def _edition_changes(state, stories, day, now, *, published_at=None):
+        editions = Newsroom._edition_update(state, stories, day, now, published_at=published_at)
+        revisions = {key: value for key, value in state.get("edition_revisions", {}).items()
+                     if key in editions}
+        old = Newsroom._edition(state, day)
+        if old:
+            revisions[day] = [*revisions.get(day, []), old][-12:]
+        return {"daily_editions": editions, "edition_revisions": revisions}
 
     @staticmethod
     def _fill_edition(stored, candidates, exploration):
         """Leave published positions intact while filling genuinely new slots."""
         issue = list(stored)
         known = {story["id"] for story in issue}
-        limits = {"world": WORLD_SLOTS, "explore": EXPLORATION[exploration]}
+        limits = {"world": WORLD_SLOTS, "explore": EXPLORATION[exploration], "project": 1}
         remaining = {
             reason: limit - sum(story.get("reason") == reason for story in issue)
             for reason, limit in limits.items()
@@ -757,7 +1074,7 @@ class Newsroom:
         return record or {"day": day, "publishedAt": 0, "stories": []}
 
     @staticmethod
-    def compose(state, prefs_override=None, skipped=None, *, use_saved=True):
+    def compose(state, prefs_override=None, skipped=None, *, use_saved=True, term_key=None):
         """Select the same issue for the sidebar, previews and offline readers."""
         clock = time.time()
         today, now = date.today().isoformat(), int(clock)
@@ -776,37 +1093,58 @@ class Newsroom:
         } for key, item in active.items()}
         hidden = {key: at for key, at in state["hidden"].items() if now - at <= 45 * DAY}
         connections = state.get("connections", [])
+        active_ids = state.get("_active_grants", set())
+        authorized = [row for row in connections if row["id"] in active_ids]
         paused = [ident for ident in state.get("paused_connections", ())
-                  if any(row["id"] == ident for row in connections)]
-        work = activity.profile(connections, state.get("activity_summaries", {}),
-                                state.get("project_decisions", {}), now)
+                  if ident in active_ids]
+        summaries = state.get("activity_summaries", {})
+        decisions = state.get("project_decisions", {})
+        edits = state.get("interest_edits", {})
+        work = activity.profile(authorized, summaries, decisions, now)
+        interest_rows = activity.project_interests(authorized, summaries, decisions, now,
+                                                   edits=edits, term_key=term_key)
+        for project in work["projects"]:
+            project["interests"] = interest_rows.get(project["id"], [])
         personalize = state.get("activity_personalize", False)
         less = {key: until for key, until in state["less"].items() if until > now}
         opened = {key: at for key, at in state["opened"].items() if now - at <= 45 * DAY}
         tracked = state.get("tracked_stories", {})
         tracked_rows = list(tracked.values()) if isinstance(tracked, dict) else []
         stored = Newsroom._edition(state) if use_saved and prefs_override is None else None
+        stories = [
+            story for item in active.values() if now - item.get("at", 0) <= 7 * DAY
+            for story in item.get("stories", [])
+        ]
+        supply_restricted = False
         if stored is None:
-            stories = [
-                story for item in active.values() if now - item.get("at", 0) <= 7 * DAY
-                for story in item.get("stories", [])
-            ]
             previously_read = {
                 key for key, at in opened.items() if date.fromtimestamp(at).isoformat() < today
             }
             selection_options = {
-                "context": work if personalize else None,
                 "less": less,
                 "previously_read": previously_read,
                 "world_slots": WORLD_SLOTS,
+                "feeds": feeds,
+                "affinity": reading.personalization(state, now),
+                "project_matches": activity.project_matches(
+                    authorized, summaries, decisions, stories, now, edits=edits, term_key=term_key,
+                ) if personalize else None,
             }
-            affinity = reading.feedback_affinity(state, now)
-            if affinity:
-                selection_options["affinity"] = affinity
-            followup_rows = reading.followups(stories, tracked_rows, now)
+            duplicates, updates = prior_coverage(state["daily_editions"], stories, today, now)
+            previously_read.difference_update(updates)
+            if updates:
+                stories = [story for story in stories if story["id"] not in updates
+                           or story["source"] == updates[story["id"]].get("source")]
+            followup_rows = {**updates, **reading.followups(stories, tracked_rows, now)}
             if followup_rows:
                 selection_options["followups"] = followup_rows
-            issue = select_issue(stories, prefs, hidden, now, **selection_options)
+            excluded = set(hidden) | duplicates
+            issue = selection.plan_issue(stories, prefs, excluded, now, **selection_options)
+            if (len(issue) < ISSUE_SIZE and prefs["explore"] == 0 and prefs["topics"]
+                    and not prefs.get("generalFill")):
+                expanded = selection.plan_issue(stories, {**prefs, "generalFill": True}, excluded,
+                                                now, **selection_options)
+                supply_restricted = len(expanded) > len(issue)
         else:
             muted = set(prefs.get("muted", ()))
             hidden_today = {
@@ -819,9 +1157,25 @@ class Newsroom:
                 and not muted.intersection(story.get("topics", ()))
                 and story.get("id") not in hidden_today
             ]
+            if personalize and any(story.get("reason") == "project" for story in issue):
+                matches = activity.project_matches(authorized, summaries, decisions, issue, now,
+                                                   edits=edits, term_key=term_key)
+                issue = [dict(story, projectMatch=matches[story["id"]])
+                         if story.get("reason") == "project" and story["id"] in matches
+                         else story for story in issue]
+            supply_restricted = stored.get("missingReason") == "scope"
+        missing = ISSUE_SIZE - len(issue)
+        issue_info = {
+            "missing": missing,
+            "reason": ("scope" if supply_restricted else "supply") if missing else None,
+            "world": sum(row.get("role", row.get("reason")) == "world" for row in issue),
+            "explore": sum(row.get("role", row.get("reason")) == "explore" for row in issue),
+            "revision": stored.get("revision", 1) if stored else 0,
+        }
         return {
             "day": today, "checked": state["checked"], "updated": state["updated"],
             "refreshing": needs_refresh, "prefs": prefs, "health": health, "issue": issue,
+            "editionInfo": issue_info,
             "saved": sorted(state["saved"].values(), key=lambda story: -story["savedAt"]),
             "topics": {key: label for key, (label, _) in TOPICS.items()},
             "sources": {key: {"name": value[0], "url": value[1], "kind": value[3]}
@@ -829,6 +1183,7 @@ class Newsroom:
             "archivedSources": ARCHIVED_SOURCES,
             "note": state.get("note", ""),
             "connections": connections,
+            "pendingConnections": [row["id"] for row in connections if row["id"] not in active_ids],
             "pausedConnections": paused,
             "connectionHealth": state.get("activity_health", {}),
             "activity": work,
@@ -931,15 +1286,17 @@ class Newsroom:
                 stored = self._edition(state)
                 published = stored["stories"] if stored else []
                 if any(successful.values()) and (force or len(published) < ISSUE_SIZE):
-                    candidate = self.compose({**state, **changes}, use_saved=False)["issue"]
+                    plan = self._snapshot(state={**state, **changes}, use_saved=False)
+                    candidate = plan["issue"]
                     issue = candidate if force else self._fill_edition(
                         published, candidate, state["prefs"]["explore"],
                     )
                     if issue and issue != published:
-                        changes["daily_editions"] = self._edition_update(
+                        changes.update(self._edition_changes(
                             state, issue, today, now,
                             published_at=stored.get("publishedAt") if stored and not force else None,
-                        )
+                        ))
+                        changes["daily_editions"][today]["missingReason"] = plan["editionInfo"]["reason"]
                 changes["articles"] = (story for stories in successful.values() for story in stories)
                 changes["observed_at"] = now
                 self.write(**changes)
@@ -977,10 +1334,11 @@ class Newsroom:
             now = int(time.time())
             today = date.today().isoformat()
             revised_state = {**state, "prefs": revised_prefs}
-            revised = self.compose(revised_state, use_saved=False)
-            editions = self._edition_update(state, revised["issue"], today, now)
-            self.write(prefs=revised_prefs, daily_editions=editions)
-            return self._snapshot(state={**revised_state, "daily_editions": editions})
+            revised = self._snapshot(state=revised_state, use_saved=False)
+            changes = self._edition_changes(state, revised["issue"], today, now)
+            changes["daily_editions"][today]["missingReason"] = revised["editionInfo"]["reason"]
+            self.write(prefs=revised_prefs, **changes)
+            return self._snapshot(state={**revised_state, **changes})
 
     def action(self, payload):
         action, ident = payload.get("action"), payload.get("id")
@@ -993,7 +1351,7 @@ class Newsroom:
             hidden = {key: at for key, at in state["hidden"].items() if now - at <= 45 * DAY}
             tracked = state.get("tracked_stories", {})
             feedback = state.get("reading_feedback", {})
-            current = self.compose(state, skipped=self.skipped)
+            current = self._snapshot(state=state)
             candidate = next((item for item in current["issue"] if item["id"] == ident), None)
             if candidate is None:
                 candidate = saved.get(ident)
@@ -1018,7 +1376,8 @@ class Newsroom:
             if action == "save":
                 if not candidate:
                     raise Invalid("This story is no longer available on this device.")
-                saved[ident] = dict(candidate, savedAt=now)
+                saved[ident] = dict(reading.edition_record([candidate], "", now)["stories"][0],
+                                    savedAt=now)
             elif action == "unsave":
                 saved.pop(ident, None)
             elif action == "hide":
@@ -1234,6 +1593,14 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                     return room.apply_review(payload)
                 if self.path == "/api/story-brief":
                     return room.story_brief(payload)
+                if self.path == "/api/story-evidence":
+                    return room.story_evidence(payload)
+                if self.path == "/api/evidence-preview":
+                    return room.evidence_preview(payload)
+                if self.path == "/api/evidence-run":
+                    return room.evidence_review(payload)
+                if self.path == "/api/evidence-cancel":
+                    return room.evidence_cancel(payload)
                 if self.path == "/api/note":
                     return room.save_note(payload.get("text"), payload.get("previous"))
                 if self.path == "/api/feedback":
@@ -1246,7 +1613,7 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                     return room.search(payload)
                 if self.path == "/api/connections":
                     response = room.change_connections(payload)
-                    if payload.get("operation") in ("add", "sync", "resume"):
+                    if payload.get("operation") in ("add", "sync", "resume", "authorize"):
                         activity_changed.set()
                     return response
                 if self.path == "/api/preferences":
@@ -1258,6 +1625,7 @@ def create_server(state_path, port=8765, collector=collect, adapters=None):
                 "/api/preferences", "/api/note", "/api/search", "/api/connections",
                 "/api/feedback", "/api/backups", "/api/restore",
                 "/api/model", "/api/story-brief", "/api/edition-review", "/api/edition-order",
+                "/api/story-evidence", "/api/evidence-preview", "/api/evidence-run", "/api/evidence-cancel",
             ):
                 self.reply({"error": "Page not found."}, status=404)
             else:

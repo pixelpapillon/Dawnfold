@@ -15,13 +15,23 @@ from .event_links import conflicting_anchors
 NINETY_DAYS = 90 * DAY
 MAX_FEEDBACK = 600
 MAX_TRACKED = 32
+MAX_DERIVED_TERMS = 8
+MAX_PERSONALIZATION_TOPICS = 7
+MAX_PERSONALIZATION_TERMS = 12
 
 _REASONS = {"edition", "explore", "follow", "keyword", "project", "reading", "recurring", "search", "world"}
+_ROLES = {"world", "focus", "explore", "regular"}
 _GENERIC = {
     "about", "after", "amid", "analysis", "and", "announcement", "around",
     "before", "being", "between", "breaking", "could", "event", "from",
     "has", "have", "into", "latest", "more", "news", "report", "says",
     "than", "that", "the", "their", "this", "update", "what", "with",
+}
+_TERM_STOP = {
+    "announce", "announced", "announces", "day", "find", "finds", "first", "found",
+    "month", "new", "newer", "observe", "observed", "observer", "reported", "reports",
+    "reveal", "revealed", "reveals", "said", "say", "says", "second", "show", "shown",
+    "shows", "story", "summary", "third", "today", "week", "year",
 }
 
 
@@ -87,6 +97,160 @@ def feedback_affinity(state, now):
     return {topic: max(-1.5, min(1.5, value)) for topic, value in scores.items()}
 
 
+def _clean_terms(values):
+    if not isinstance(values, (list, tuple)):
+        return []
+    result = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        term = value.strip().lower()
+        if (not term or len(term) > 32 or term in result
+                or len(result) >= MAX_DERIVED_TERMS):
+            continue
+        result.append(term)
+    return result
+
+
+def _story_terms(story):
+    """Derive a small bounded list from public title/summary words only."""
+    if not isinstance(story, dict):
+        return []
+    result = []
+
+    def add(text):
+        if not isinstance(text, str):
+            return
+        normalized = unicodedata.normalize("NFKC", text).lower()
+        for term in re.findall(r"[a-z][a-z0-9_-]{2,}|[\u3400-\u9fff]{2,4}", normalized):
+            if (term in _GENERIC or term in _TERM_STOP or len(term) > 32
+                    or term in result or len(result) >= MAX_DERIVED_TERMS):
+                continue
+            result.append(term)
+
+    add(story.get("title"))
+    add(story.get("summary"))
+    return result
+
+
+def _public_record(value):
+    return value if isinstance(value, dict) else None
+
+
+def _record_map(value):
+    if isinstance(value, dict):
+        return [item for item in value.values() if isinstance(item, dict)]
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _smooth(value):
+    return round(value / (1.0 + value), 4) if value > 0 else 0.0
+
+
+def personalization(state, now):
+    """Learn bounded, smoothed topic and term weights from explicit reading.
+
+    Only saved public story records, read actions and the small ``terms`` list
+    stored by :func:`record_feedback` are read.  Arbitrary raw text or log
+    fields in the state are ignored.  An ordinary skip affects only that item:
+    it contributes no negative topic/term weight and cancels a read click from
+    the same article.
+    """
+    empty = {"topics": {}, "terms": {}}
+    if not isinstance(state, dict) or type(now) is not int:
+        return empty
+
+    records = {}
+    for story in _record_map(state.get("stories")):
+        if isinstance(story.get("id"), str):
+            records.setdefault(story["id"], story)
+    for story in _record_map(state.get("saved")):
+        if isinstance(story.get("id"), str):
+            records.setdefault(story["id"], story)
+    for story in _record_map(state.get("tracked_stories")):
+        if isinstance(story.get("id"), str):
+            records.setdefault(story["id"], story)
+
+    topic_scores, term_scores = {}, {}
+    seen_saved = set()
+    for story in _record_map(state.get("saved")):
+        ident = story.get("id")
+        if isinstance(ident, str):
+            if ident in seen_saved:
+                continue
+            seen_saved.add(ident)
+        at = _at(story.get("savedAt"))
+        if at is None:
+            continue
+        factor = _decay(now - at)
+        if not factor:
+            continue
+        weight = 1.25 * factor
+        for topic in _topics(story.get("topics")):
+            topic_scores[topic] = topic_scores.get(topic, 0.0) + weight
+        for term in _story_terms(story):
+            term_scores[term] = term_scores.get(term, 0.0) + weight
+
+    feedback = state.get("reading_feedback", {})
+    if not isinstance(feedback, dict):
+        feedback = {}
+    reads, skipped = {}, set()
+    for key, item in feedback.items():
+        if not isinstance(key, str) or not isinstance(item, dict):
+            continue
+        at = _at(item.get("at"))
+        if at is None or not 0 <= now - at <= NINETY_DAYS:
+            continue
+        action = item.get("action")
+        if action not in {"read", "skip"}:
+            continue
+        factor = _decay(now - at)
+        if not factor:
+            continue
+        explicit_id = item.get("storyId", item.get("id"))
+        if isinstance(explicit_id, str) and explicit_id:
+            ident = explicit_id
+        elif key.endswith((":read", ":skip")):
+            ident = key.rsplit(":", 1)[0]
+        else:
+            ident = key
+        if action == "skip":
+            skipped.add(ident)
+            continue
+        previous = reads.get(ident)
+        if previous is None or at > previous[0]["at"]:
+            reads[ident] = (item, factor)
+
+    for ident, (item, factor) in reads.items():
+        if ident in skipped or ident in seen_saved:
+            continue
+        weight = 0.5 * factor
+        topics = _topics(item.get("topics"))
+        if not topics and ident in records:
+            topics = _topics(records[ident].get("topics"))
+        for topic in topics:
+            topic_scores[topic] = topic_scores.get(topic, 0.0) + weight
+        terms = _clean_terms(item.get("terms"))
+        if not terms and ident in records:
+            terms = _story_terms(records[ident])
+        for term in terms:
+            term_scores[term] = term_scores.get(term, 0.0) + weight
+
+    def bounded(scores, limit):
+        ranked = sorted(
+            ((key, _smooth(value)) for key, value in scores.items() if value > 0),
+            key=lambda pair: (-pair[1], pair[0]),
+        )[:limit]
+        return {key: value for key, value in ranked if value > 0}
+
+    return {
+        "topics": bounded(topic_scores, MAX_PERSONALIZATION_TOPICS),
+        "terms": bounded(term_scores, MAX_PERSONALIZATION_TERMS),
+    }
+
+
 def record_feedback(events, story, action, now):
     """Keep independent read and skip events so either action can be undone."""
     events = events if isinstance(events, dict) else {}
@@ -104,13 +268,25 @@ def record_feedback(events, story, action, now):
             continue
         # Accept existing per-story entries as well as keys for each action.
         slot = key if key.endswith(f":{verb}") else f"{key}:{verb}"
-        valid[slot] = {"action": verb, "at": at, "topics": _topics(value.get("topics"))}
+        entry = {"action": verb, "at": at, "topics": _topics(value.get("topics"))}
+        terms = _clean_terms(value.get("terms"))
+        if terms:
+            entry["terms"] = terms
+        valid[slot] = entry
     verb = "read" if action in ("read", "unread") else "skip"
     slot = f'{story["id"]}:{verb}'
     if action in ("unread", "undo"):
         valid.pop(slot, None)
-    else:
-        valid.setdefault(slot, {"action": verb, "at": now, "topics": _topics(story.get("topics"))})
+    elif slot not in valid:
+        entry = {"action": verb, "at": now, "topics": _topics(story.get("topics"))}
+        terms = _story_terms(story)
+        if terms:
+            entry["terms"] = terms
+        valid[slot] = entry
+    elif "terms" not in valid[slot]:
+        terms = _story_terms(story)
+        if terms:
+            valid[slot]["terms"] = terms
     newest = sorted(valid.items(), key=lambda pair: (pair[1]["at"], pair[0]), reverse=True)
     bounded = dict(newest[:MAX_FEEDBACK])
     # A newly recorded action must not disappear merely because older entries
@@ -250,6 +426,9 @@ def _public_story(story):
     reason = story.get("reason")
     if isinstance(reason, str) and reason.lower() in _REASONS:
         result["reason"] = reason.lower()
+    role = story.get("role")
+    if isinstance(role, str) and role.lower() in _ROLES:
+        result["role"] = role.lower()
     if story.get("discovery") in ("adjacent", "outside", "variety"):
         result["discovery"] = story["discovery"]
     coverage = story.get("coverage")

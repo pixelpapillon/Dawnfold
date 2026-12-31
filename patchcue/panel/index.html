@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/layout.css">
   <link rel="stylesheet" href="/receipt.css">
   <script src="/model-panel.js" defer></script>
+  <script src="/report-panel.js" defer></script>
   <script src="/panel.js" defer></script>
 </head>
 <body>
@@ -38,11 +39,12 @@
           <div><dt>Date</dt><dd><time id="issue-date">—</time></dd></div>
           <div><dt>Time</dt><dd><time id="issue-time">—</time></dd></div>
         </dl>
-        <button type="button" id="review-edition" hidden>Review edition…</button>
         <div class="column-head">
           <span>No.</span><span>Story</span><span id="issue-count" role="status"></span>
         </div>
       </header>
+
+      <p class="edition-gap" id="edition-gap" hidden></p>
 
       <section class="archive-search" id="archive-search" aria-label="Article search" hidden>
         <form id="search-form">
@@ -148,6 +150,9 @@
         <input type="range" id="explore" min="0" max="3" step="1" value="1" aria-describedby="explore-note">
         <div class="scale" aria-hidden="true"><span>Off</span><span>Light</span><span>Medium</span><span>High</span></div>
         <p id="explore-note"></p>
+        <label class="connection-opt-in" id="general-fill-field" hidden>
+          <input type="checkbox" id="general-fill"> Fill open places with regular news
+        </label>
         <div class="explore-preview" id="explore-preview" hidden>
           <p id="explore-preview-status" role="status" aria-live="polite" aria-atomic="true"></p>
           <ol id="explore-preview-list" class="explore-preview-list" aria-label="Proposed stories"></ol>
@@ -206,8 +211,8 @@
         </div>
         <p id="assistant-status" role="status" hidden></p>
         <ul id="assistant-list" class="connection-list"></ul>
-        <label class="connection-opt-in"><input type="checkbox" id="personalize-activity" aria-describedby="personalize-note personalize-status"> Use project and recurring topics in Today</label>
-        <p id="personalize-note">Off by default. When on, enabled project and recurring-topic signals can shape Today. Pausing a connection stops new reading; its historical interests can still help the daily edition. Disconnecting removes the connection and clears its stored signals.</p>
+        <label class="connection-opt-in"><input type="checkbox" id="personalize-activity" aria-describedby="personalize-note personalize-status"> Use project interests in Today</label>
+        <p id="personalize-note">Off by default. When on, project interests can bring one story into Today. Pausing a connection stops new reading; its historical interests can still help the daily edition. Disconnecting removes the connection and clears its stored signals.</p>
         <p id="personalize-status" role="status"></p>
         <p id="recurring-interests" hidden></p>
         <ul id="project-list" class="connection-list" aria-label="Project activity"></ul>
@@ -283,30 +288,12 @@
       <p id="options-reason"></p>
       <p id="options-error" role="alert" hidden></p>
       <div class="option-actions">
-        <button type="button" class="outline" id="open-story-brief" hidden>AI reading brief…</button>
+        <button type="button" class="outline" id="compare-evidence">Compare reports</button>
         <button type="button" class="outline" id="mark-reading"></button>
         <button type="button" class="outline" id="track-story" hidden></button>
         <button type="button" class="outline" id="follow-topic"></button>
         <button type="button" class="outline" id="less-topic"></button>
       </div>
-    </div>
-  </dialog>
-
-  <dialog id="edition-review" aria-labelledby="review-title">
-    <div class="model-dialog-form">
-      <header class="dialog-header">
-        <h2 id="review-title">Edition review</h2>
-        <button type="button" id="close-review" aria-label="Close edition review">×</button>
-      </header>
-      <div class="model-fields">
-        <p id="review-scope"></p>
-        <p id="review-status" role="status" aria-live="polite"></p>
-        <ol id="review-stories"></ol>
-      </div>
-      <footer class="dialog-footer">
-        <button type="button" class="solid" id="generate-review">Review</button>
-        <button type="button" class="solid" id="apply-review" hidden>Apply suggested order</button>
-      </footer>
     </div>
   </dialog>
 
@@ -331,19 +318,22 @@
           <label id="reading-model-field" hidden>Model ID
             <input id="reading-model-id" type="text" maxlength="128" autocapitalize="off" spellcheck="false">
           </label>
-          <label id="reading-language-field" hidden>Brief language
+          <label id="reading-language-field" hidden>Reading language
             <select id="reading-model-language">
               <option value="en">English</option>
               <option value="zh">简体中文</option>
             </select>
           </label>
-          <label id="reading-key-field" hidden>API key for this session
+          <label id="reading-key-field" hidden>API key
             <input id="reading-model-key" type="password" maxlength="512" autocomplete="off" spellcheck="false"
                    aria-describedby="reading-key-note">
           </label>
           <p id="reading-key-note" hidden></p>
+          <label class="connection-opt-in" id="reading-remember-field" hidden>
+            <input id="reading-remember-key" type="checkbox"> Save this key in macOS Keychain
+          </label>
           <label class="connection-opt-in" id="reading-forget-field" hidden>
-            <input id="reading-forget-key" type="checkbox"> Forget the current session key on save
+            <input id="reading-forget-key" type="checkbox"> Remove the saved key
           </label>
         </div>
       </div>
@@ -355,21 +345,27 @@
     </form>
   </dialog>
 
-  <dialog id="story-brief-dialog" aria-labelledby="story-brief-heading">
-    <div class="options-body">
+  <dialog id="evidence-dialog" aria-labelledby="evidence-title">
+    <div class="model-dialog-form">
       <header class="dialog-header">
-        <h2 id="story-brief-heading">AI reading brief</h2>
-        <button type="button" id="close-story-brief" aria-label="Close reading brief">×</button>
+        <h2 id="evidence-title">Compare reports</h2>
+        <button type="button" id="close-evidence" aria-label="Close comparison" autofocus>×</button>
       </header>
-      <p id="story-brief-title" class="brief-story-title"></p>
-      <p id="story-brief-scope"></p>
-      <button type="button" id="generate-story-brief" class="outline"></button>
-      <p id="story-brief-status" role="status" aria-live="polite" hidden></p>
-      <section id="story-brief-result" class="brief-result" aria-labelledby="story-brief-result-title" hidden>
-        <h3 id="story-brief-result-title">Based on the publisher’s summary</h3>
-        <p id="story-brief-text"></p>
-        <p id="story-brief-provider"></p>
-      </section>
+      <div class="model-fields report-body">
+        <section class="report-review" id="evidence-review" aria-labelledby="report-review-title" hidden>
+          <h3 id="report-review-title" tabindex="-1"></h3>
+          <p id="report-review-note"></p>
+          <ol id="evidence-preview-list" class="report-excerpts"></ol>
+        </section>
+        <p class="report-status" id="evidence-status" role="status" aria-live="polite"></p>
+        <div class="report-pair" id="evidence-local"></div>
+        <p id="evidence-error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer report-actions" id="evidence-footer" hidden>
+        <button type="button" class="outline" id="prepare-evidence">Review with model…</button>
+        <button type="button" class="outline" id="cancel-evidence" hidden>Cancel review</button>
+        <button type="button" class="solid" id="run-evidence" hidden>Send excerpts</button>
+      </footer>
     </div>
   </dialog>
 

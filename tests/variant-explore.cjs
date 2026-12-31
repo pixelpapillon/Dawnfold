@@ -16,6 +16,8 @@ const ASSETS = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/desktop": ["index.html", "text/html; charset=utf-8"],
   "/panel.js": ["panel.js", "text/javascript; charset=utf-8"],
+  "/model-panel.js": ["model-panel.js", "text/javascript; charset=utf-8"],
+  "/report-panel.js": ["report-panel.js", "text/javascript; charset=utf-8"],
   "/layout.css": ["layout.css", "text/css; charset=utf-8"],
   "/receipt.css": ["receipt.css", "text/css; charset=utf-8"],
   "/receipt-paper.webp": ["receipt-paper.webp", "image/webp"],

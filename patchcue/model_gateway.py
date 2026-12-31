@@ -5,16 +5,23 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from http.client import HTTPException
 
 from .core import Invalid
-from .model_settings import DEEPSEEK_MODELS
+from .model_settings import request_profile
 from .sources import NoRedirect
 
 _OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 _DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 _ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+_DESTINATIONS = {
+    "ollama": _OLLAMA_URL,
+    "openai": _OPENAI_URL,
+    "deepseek": _DEEPSEEK_URL,
+    "anthropic": _ANTHROPIC_URL,
+}
 _LOCAL_TIMEOUT = 45
 _CLOUD_TIMEOUT = 24
 _MAX_RESPONSE = 256 * 1024
@@ -22,8 +29,45 @@ _MAX_OUTPUT = 1600
 _ANTHROPIC_VERSION = "2023-06-01"
 
 
-def _post(url, payload, headers, *, local=False):
-    data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+@dataclass(frozen=True)
+class PreparedRequest:
+    """Immutable, credential-free provider request with frozen body bytes."""
+
+    provider: str
+    destination: str
+    method: str
+    data: bytes
+    _headers_json: str
+    local: bool
+    timeout: int
+    limit: int
+    max_tokens: int
+    json_output: bool
+
+    @property
+    def body(self):
+        return json.loads(self.data.decode("utf-8"))
+
+    @property
+    def payload(self):
+        return self.body
+
+    @property
+    def headers(self):
+        return json.loads(self._headers_json)
+
+    @property
+    def url(self):
+        return self.destination
+
+    @property
+    def max_output(self):
+        return self.limit
+
+
+def _post(url, payload, headers, *, local=False, data=None):
+    if data is None:
+        data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers=headers, method="POST")
     handlers = [NoRedirect()]
     if local:
@@ -83,67 +127,112 @@ def _text(value, limit):
     return value
 
 
+def _messages(messages):
+    if not isinstance(messages, (list, tuple)) or not messages:
+        raise Invalid("The model request has no messages.")
+    result = []
+    for message in messages:
+        if not isinstance(message, dict):
+            raise Invalid("The model request contains an invalid message.")
+        role, content = message.get("role"), message.get("content")
+        if role not in {"system", "user", "assistant"} or not isinstance(content, str):
+            raise Invalid("The model request contains an invalid message.")
+        result.append({"role": role, "content": content})
+    return result
+
+
+def _refusal(value):
+    return value not in (None, False, "")
+
+
 def _result(provider, result, limit=_MAX_OUTPUT):
+    if not isinstance(result, dict):
+        raise Invalid("The model returned no text.")
     try:
         if provider == "ollama":
-            if result.get("done_reason") == "length":
-                raise Invalid("The model reached its output limit. Try another model.")
+            if "done" in result and result["done"] is not True:
+                raise Invalid("The model returned an invalid completion.")
+            if "done_reason" in result:
+                done_reason = result["done_reason"]
+                if done_reason == "length":
+                    raise Invalid("The model reached its output limit. Try another model.")
+                if done_reason != "stop":
+                    raise Invalid("The model returned an invalid completion.")
             message = result["message"]
-            if "refusal" in message:
+            if not isinstance(message, dict):
+                raise Invalid("The model returned no text.")
+            if "refusal" in message and _refusal(message["refusal"]):
                 raise Invalid("The model refused this request.")
             return _text(message["content"], limit)
         if provider in {"openai", "deepseek"}:
-            choice = result["choices"][0]
-            finish_reason = choice.get("finish_reason")
-            if finish_reason == "length":
-                raise Invalid("The model reached its output limit. Try another model.")
-            if finish_reason not in (None, "stop"):
-                raise Invalid("The model returned an invalid completion.")
+            choices = result["choices"]
+            if not isinstance(choices, list) or not choices:
+                raise Invalid("The model returned no text.")
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                raise Invalid("The model returned no text.")
+            if "finish_reason" in choice:
+                finish_reason = choice["finish_reason"]
+                if finish_reason == "length":
+                    raise Invalid("The model reached its output limit. Try another model.")
+                if finish_reason == "refusal":
+                    raise Invalid("The model refused this request.")
+                if finish_reason != "stop":
+                    raise Invalid("The model returned an invalid completion.")
             message = choice["message"]
-            if message.get("refusal"):
+            if not isinstance(message, dict):
+                raise Invalid("The model returned no text.")
+            if "refusal" in message and _refusal(message["refusal"]):
                 raise Invalid("The model refused this request.")
             return _text(message["content"], limit)
-        if result.get("stop_reason") == "max_tokens":
-            raise Invalid("The model reached its output limit. Try another model.")
-        if result.get("stop_reason") == "refusal":
-            raise Invalid("The model refused this request.")
-        return _text("\n".join(block["text"] for block in result["content"]
-                               if block.get("type") == "text"), limit)
+        if "stop_reason" in result:
+            stop_reason = result["stop_reason"]
+            if stop_reason in {"max_tokens", "length"}:
+                raise Invalid("The model reached its output limit. Try another model.")
+            if stop_reason == "refusal":
+                raise Invalid("The model refused this request.")
+            if stop_reason not in {"end_turn", "stop_sequence"}:
+                raise Invalid("The model returned an invalid completion.")
+        content = result["content"]
+        if not isinstance(content, list):
+            raise Invalid("The model returned no text.")
+        texts = []
+        for block in content:
+            if not isinstance(block, dict):
+                raise Invalid("The model returned an invalid completion.")
+            if block.get("type") == "refusal" or block.get("refusal"):
+                raise Invalid("The model refused this request.")
+            if block.get("type") != "text":
+                raise Invalid("The model returned an invalid completion.")
+            text = block["text"]
+            if not isinstance(text, str):
+                raise Invalid("The model returned no text.")
+            texts.append(text)
+        return _text("\n".join(texts), limit)
     except Invalid:
         raise
     except (KeyError, IndexError, TypeError, AttributeError):
         raise Invalid("The model returned no text.") from None
 
 
-def complete(config, secret, messages, *, max_tokens=400, json_output=False) -> str:
-    """Complete a conversation without retries, failover, or streaming."""
-    provider = config["provider"]
-    model = config["model"]
-    if provider not in {"ollama", "openai", "deepseek", "anthropic"}:
-        raise Invalid("Choose a supported model provider.")
-    if not isinstance(model, str) or not model:
-        raise Invalid("Enter a valid model ID.")
-    if provider == "deepseek" and model not in DEEPSEEK_MODELS:
-        raise Invalid("Choose a supported DeepSeek model.")
-    ollama_tag = model.rsplit(":", 1)[-1].lower()
-    if provider == "ollama" and (ollama_tag == "cloud" or ollama_tag.endswith("-cloud")):
-        raise Invalid("Choose a downloaded Ollama model.")
+def prepare(config, messages, *, max_tokens=384, json_output=True):
+    """Validate and freeze a provider request without credentials."""
+    profile = request_profile(config)
+    provider, model = profile["provider"], profile["model"]
     if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or not 1 <= max_tokens <= 4096:
         raise Invalid("The model request has an invalid output limit.")
+    cleaned = _messages(messages)
 
     headers = {"Content-Type": "application/json"}
     if provider == "ollama":
         url = _OLLAMA_URL
-        payload = {"model": model, "messages": messages, "stream": False,
+        payload = {"model": model, "messages": cleaned, "stream": False,
                    "options": {"num_predict": max_tokens}}
         if json_output:
             payload["format"] = "json"
     elif provider in {"openai", "deepseek"}:
-        if not isinstance(secret, str) or not secret:
-            raise Invalid(f"Enter a {provider.capitalize()} API key.")
         url = _OPENAI_URL if provider == "openai" else _DEEPSEEK_URL
-        headers["Authorization"] = f"Bearer {secret}"
-        payload = {"model": model, "messages": messages, "max_completion_tokens": max_tokens,
+        payload = {"model": model, "messages": cleaned, "max_completion_tokens": max_tokens,
                    "stream": False, "store": False}
         if provider == "deepseek":
             payload.pop("store")
@@ -152,14 +241,11 @@ def complete(config, secret, messages, *, max_tokens=400, json_output=False) -> 
         if json_output:
             payload["response_format"] = {"type": "json_object"}
     else:
-        if not isinstance(secret, str) or not secret:
-            raise Invalid("Enter an Anthropic API key.")
         url = _ANTHROPIC_URL
-        headers["x-api-key"] = secret
         headers["anthropic-version"] = _ANTHROPIC_VERSION
         payload = {"model": model, "max_tokens": max_tokens,
-                   "messages": [message for message in messages if message["role"] != "system"]}
-        system = "\n".join(message["content"] for message in messages if message["role"] == "system")
+                   "messages": [message for message in cleaned if message["role"] != "system"]}
+        system = "\n".join(message["content"] for message in cleaned if message["role"] == "system")
         if system:
             payload["system"] = system
         if json_output:
@@ -167,5 +253,60 @@ def complete(config, secret, messages, *, max_tokens=400, json_output=False) -> 
                 "Return a single valid JSON object and no surrounding prose."
             )
 
-    result = _post(url, payload, headers, local=provider == "ollama")
-    return _result(provider, result, 8192 if json_output else _MAX_OUTPUT)
+    data = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    local = provider == "ollama"
+    return PreparedRequest(
+        provider=provider,
+        destination=url,
+        method="POST",
+        data=data,
+        _headers_json=json.dumps(headers, sort_keys=True, separators=(",", ":")),
+        local=local,
+        timeout=_LOCAL_TIMEOUT if local else _CLOUD_TIMEOUT,
+        limit=8192 if json_output else _MAX_OUTPUT,
+        max_tokens=max_tokens,
+        json_output=bool(json_output),
+    )
+
+
+def send(prepared, secret):
+    """Send one frozen request, attaching credentials only to the wire headers."""
+    if not isinstance(prepared, PreparedRequest):
+        raise Invalid("Invalid model request.")
+    provider = prepared.provider
+    if provider not in _DESTINATIONS or prepared.destination != _DESTINATIONS[provider]:
+        raise Invalid("Choose a supported model provider.")
+    if not isinstance(prepared.data, (bytes, bytearray)) or prepared.method != "POST":
+        raise Invalid("Invalid model request.")
+    if provider == "ollama" and not prepared.local:
+        raise Invalid("Choose a downloaded Ollama model.")
+    if provider != "ollama" and prepared.local:
+        raise Invalid("Choose a supported model provider.")
+
+    headers = {"Content-Type": "application/json"}
+    if provider == "anthropic":
+        headers["anthropic-version"] = _ANTHROPIC_VERSION
+    if provider in {"openai", "deepseek"}:
+        if not isinstance(secret, str) or not secret:
+            raise Invalid(f"Enter a {provider.capitalize()} API key.")
+        headers["Authorization"] = f"Bearer {secret}"
+    elif provider == "anthropic":
+        if not isinstance(secret, str) or not secret:
+            raise Invalid("Enter an Anthropic API key.")
+        headers["x-api-key"] = secret
+    data = bytes(prepared.data)
+    try:
+        body = prepared.body
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise Invalid("Invalid model request.") from None
+    if not isinstance(body, dict):
+        raise Invalid("Invalid model request.")
+    result = _post(prepared.destination, body, headers,
+                   local=prepared.local, data=data)
+    return _result(provider, result, prepared.limit)
+
+
+def complete(config, secret, messages, *, max_tokens=400, json_output=False) -> str:
+    """Complete a conversation without retries, failover, or streaming."""
+    prepared = prepare(config, messages, max_tokens=max_tokens, json_output=json_output)
+    return send(prepared, secret)

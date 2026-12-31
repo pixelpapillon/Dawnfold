@@ -109,8 +109,8 @@ class PreviewContractTests(unittest.TestCase):
             )
             full_before = room.snapshot()
             files_before = path.read_bytes()
-            with patch.object(sidebar_module, "select_issue",
-                              wraps=sidebar_module.select_issue) as select:
+            with patch.object(sidebar_module.selection, "plan_issue",
+                              wraps=sidebar_module.selection.plan_issue) as select:
                 preview = room.preview({"explore": 2})
             self.assertEqual(select.call_count, 1)
             selected_prefs = select.call_args.args[1]
