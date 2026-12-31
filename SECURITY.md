@@ -68,11 +68,10 @@ user's profile determine access there).
 ## Network behavior
 
 Dawnfold makes no network request in `dawnfold demo`, `profile`, `sources`,
-`--feed`/`--at` replay runs or unit tests. It does not send task text, prompts,
-notes or feature names to any network service, and it has no model calls,
-analytics or crash uploads.
+`--feed`/`--at` replay runs or unit tests. Task text, assistant messages,
+notes and project interests stay local. The app has no analytics or crash uploads.
 
-- **Reader service (`dawnfold sidebar`):** contacts only the fixed publisher
+- **Reader refresh (`dawnfold sidebar`):** contacts only the fixed publisher
   feed URLs configured in `patchcue/news.py` (`FEEDS`) and only for enabled
   sources when a refresh is due. The default set is 11 HTTPS feeds; TED-Ed is
   opt-in. Requests use system TLS, a fixed User-Agent, an 8-second timeout,
@@ -81,6 +80,10 @@ analytics or crash uploads.
   from 5 minutes up to 6 hours, may be extended by `Retry-After` (capped at
   24 hours), and hard failures wait for the next day or a manual refresh.
   The feed choice does not depend on private work or conversation text.
+- **Optional reading model:** cloud review starts when you confirm a preview
+  of the public excerpts. **Test model** sends a short synthetic prompt.
+  The provider receives the request at its configured official endpoint.
+  [Model configuration](docs/model-integration.md)
 - **Reader loopback server:** binds `127.0.0.1` only, checks the exact Host
   header, and requires the exact Origin and `application/json` content type
   on POST. It returns a strict CSP, `X-Content-Type-Options: nosniff`,
@@ -271,7 +274,7 @@ private per-user directory, never a shared, synced or code-repository path.
   the matched project/feature names and local package versions in stdout, so
   shell history, CI logs and redirects should be handled as private.
 - **Portable reader exports** include each story’s ID, title, publisher excerpt, canonical URL, source, publication time and kind. The export uses a separate public projection from the local reader and backup formats.
-- **Project authorization** is stored in an owner-only permission file outside SQLite. Restored connections require confirmation before reading can resume.
+- **Project authorization** is stored outside SQLite. POSIX systems write the file with mode `0600`. Windows relies on the user's data directory ACLs. Restored connections require confirmation before reading can resume.
 - **Model review** sends the public excerpts in the confirmed preview to the chosen provider. Session keys stay in service memory. The macOS Keychain option stores a key for the current local reader. [Model configuration](docs/model-integration.md)
 
 ## Diagnostics with no live data

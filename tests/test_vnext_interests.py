@@ -314,7 +314,7 @@ class GrantTests(unittest.TestCase):
             "codex", str(self.directory), "Atlas",
         )
 
-    def test_absent_corrupt_and_safe_round_trip_with_atomic_owner_only_save(self):
+    def test_absent_corrupt_and_safe_round_trip_with_atomic_save(self):
         path = self.tmp / "news.grants.json"
         self.assertEqual(grants.load(path), {})
         path.write_text("{not json", encoding="utf-8")
@@ -341,8 +341,9 @@ class GrantTests(unittest.TestCase):
                 patch.object(grants.os, "replace", side_effect=replace):
             grants.save(path, {self.connection["id"]: entry})
         self.assertEqual(calls[0], ("fsync", False))
-        self.assertIn(("replace", 0o600), calls)
+        self.assertEqual(calls[1][0], "replace")
         if os.name != "nt":
+            self.assertEqual(calls[1][1], 0o600)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(grants.load(path), {self.connection["id"]: entry})
         self.assertEqual(
