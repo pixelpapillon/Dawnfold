@@ -924,8 +924,11 @@ class Newsroom:
             request = model_gateway.prepare(profile, messages, max_tokens=384, json_output=True)
             token = self.evidence_tasks.reserve(context, request, sources, excerpts)
             self.evidence_input = (token, ident, day)
+            reports = {side: {field: comparison[side].get(field, "")
+                              for field in ("title", "url", "source", "day")}
+                       for side in ("before", "after")}
             return {"previewId": token, "provider": profile["provider"], "model": profile["model"],
-                    "excerpts": excerpts}
+                    "excerpts": excerpts, "reports": reports}
 
     def evidence_review(self, payload):
         from . import evidence, model_gateway
@@ -958,7 +961,7 @@ class Newsroom:
                 if not self.evidence_tasks.accept(preview, self._evidence_context(state, day, comparison)):
                     raise Invalid("This evidence review is no longer current.")
                 if not result or not evidence.includes_change(result, comparison):
-                    raise Invalid("The model did not return supported evidence. The excerpts are still available.")
+                    raise Invalid("The model did not cite the changed wording on each relevant side. The publisher excerpts are still available.")
                 return result
         finally:
             with self.lock:

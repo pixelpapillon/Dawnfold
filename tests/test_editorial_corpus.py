@@ -183,18 +183,28 @@ class EditorialValidation(unittest.TestCase):
             "quote": "海湾大桥今天恢复双向通行",
         }
         self.expected_radio = {
-            **self.radio, "id": "local-id-radio",
+            "id": "local-id-radio", "score": self.radio["score"],
+            "brief": self.issue[0]["summary"], "quote": self.issue[0]["summary"],
             "background": {
-                "quote": self.radio["background"], "day": YESTERDAY,
+                "quote": history()[YESTERDAY]["stories"][0]["summary"], "day": YESTERDAY,
                 "title": "Orchid radio network loses power",
                 "url": "https://example.invalid/outage",
             },
         }
-        self.expected_bridge = {**self.bridge, "id": "local-id-bridge"}
+        self.expected_bridge = {
+            "id": "local-id-bridge", "score": self.bridge["score"],
+            "brief": self.issue[1]["summary"], "quote": self.issue[1]["summary"],
+        }
 
     def test_bilingual_briefs_and_score_boundaries(self):
         self.assertEqual(editorial.validate(response(self.radio, self.bridge), self.sources),
                          [self.expected_radio, self.expected_bridge])
+
+    def test_chinese_review_keeps_english_source_wording(self):
+        messages, sources = editorial.prepare(self.issue, history(), TODAY, "zh")
+        self.assertIn("Keep the original language.", messages[0]["content"])
+        row = {key: value for key, value in self.radio.items() if key != "brief"}
+        self.assertEqual(editorial.validate(response(row), sources), [self.expected_radio])
 
     def test_duplicate_ids_reject_every_copy_and_keep_other_rows(self):
         for duplicate in ({**self.radio, "score": 1}, {"id": "a1"}):
@@ -209,16 +219,52 @@ class EditorialValidation(unittest.TestCase):
         self.assertNotIn(self.radio["quote"], str(messages))
         self.assertEqual(editorial.validate(response(self.radio), sources), [])
 
-    def test_brief_rejects_unquoted_numbers_links_and_markup(self):
-        for brief in ("13 stations resumed broadcasts.", "12 stations resumed at 7 pm.",
+    def test_discards_model_prose_including_negation_numbers_links_and_markup(self):
+        for brief in ("12 stations did not resume broadcasts.", "13 stations resumed broadcasts.",
+                      "12 stations resumed at 7 pm.",
                       "1 station resumed broadcasts.", "12.5 stations resumed broadcasts.",
                       "<b>12 stations resumed broadcasts.</b>",
                       "Read https://example.invalid/radio"):
             with self.subTest(brief=brief):
                 self.assertEqual(
                     editorial.validate(response({**self.radio, "brief": brief}), self.sources),
-                    [],
+                    [self.expected_radio],
                 )
+
+    def test_short_quote_preserves_source_negation(self):
+        block = "Officials did not confirm a reopening date."
+        story = dict(self.issue[0], summary=block + " A safety review will follow.")
+        _, sources = editorial.prepare([story], {}, TODAY, "en")
+        result = response({"id": "a1", "score": 7, "quote": "confirm a reopening date",
+                           "brief": "Officials confirmed a reopening date."})
+        self.assertEqual(editorial.validate(result, sources), [
+            {"id": story["id"], "score": 7, "brief": block, "quote": block},
+        ])
+
+    def test_source_block_must_fit_within_the_wire_excerpt(self):
+        quote = "Broadcasts resumed"
+        summary = "Previous report. " * 34 + quote + " after inspectors approved the repaired equipment."
+        self.assertIn(quote, summary[:600])
+        story = dict(self.issue[0], summary=summary)
+        _, sources = editorial.prepare([story], {}, TODAY, "en")
+        result = response({"id": "a1", "score": 7, "quote": quote})
+        self.assertEqual(editorial.validate(result, sources), [])
+
+    def test_ambiguous_cross_block_and_truncated_quotes_are_not_reprinted(self):
+        for summary, quote, extra in (
+            ("The stations resumed service. The stations resumed testing.",
+             "The stations resumed", {}),
+            ("The stations had closed. The stations reopened.", "closed. The stations", {}),
+            ("All 12 Orchid stations resumed broadcasts after",
+             "resumed broadcasts", {"summaryTruncated": True}),
+            ("All 12 Orchid stations resumed broadcasts with " + "additional details " * 9 + ".",
+             "resumed broadcasts", {}),
+        ):
+            with self.subTest(summary=summary):
+                story = dict(self.issue[0], summary=summary, **extra)
+                _, sources = editorial.prepare([story], {}, TODAY, "en")
+                result = response({"id": "a1", "score": 7, "quote": quote})
+                self.assertEqual(editorial.validate(result, sources), [])
 
     def test_reordering_preserves_the_six_protected_slots(self):
         reviews = editorial.validate(response(self.bridge, self.radio), self.sources)
@@ -231,7 +277,6 @@ class EditorialValidation(unittest.TestCase):
             {**self.radio, "id": "a99"},
             {**self.radio, "id": "b1"},
             {**self.radio, "id": []},
-            {**self.radio, "brief": " "},
             {**self.radio, "quote": "resumed"},
             {**self.radio, "quote": "all 12 Orchid"},
             {**self.radio, "quote": self.bridge["quote"]},

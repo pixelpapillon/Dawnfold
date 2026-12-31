@@ -19,7 +19,7 @@ fixtures = [
     ("quanta", "science", "The night sky, mapped in sound",
      "A telescope turns the pulses of distant stars into music.", "follow"),
     ("bbc", "world", "A railway returns to the coast",
-     "The morning train links six towns again after the coast reopened.", "world"),
+     "The morning train links six towns again after the coast reopened. Six trains run daily.", "world"),
     ("global-voices", "society", "The library that lends seeds",
      "Borrow seeds in spring and bring back a handful from your harvest.", "explore"),
     ("dw", "world", "Two cities share a river",
@@ -37,8 +37,8 @@ stories = [
 ]
 stories[2]["discovery"] = "outside"
 rail = stories[1]
-previous = dict(rail, title="Coastal railway remained closed",
-                summary="The coastal train was suspended between all six towns.",
+previous = dict(rail, title="Coastal railway remained closed", url="https://example.invalid/dawnfold/rail-earlier",
+                summary="The coastal train was suspended between all six towns. No trains ran on weekdays.",
                 at=now-86400)
 def snapshot(rows, key, observed):
     edition = reading.edition_record(rows, key, observed)
@@ -68,8 +68,8 @@ with TemporaryDirectory(prefix="dawnfold-native-") as directory:
             payload = json.loads(request.data)
             user_data = json.loads(payload["messages"][-1]["content"])
             old, new = user_data["before"], user_data["after"]
-            assert old["spans"][0]["text"] == previous["summary"]
-            assert new["spans"][0]["text"] == rail["summary"]
+            assert " ".join(span["text"] for span in old["spans"]) == previous["summary"]
+            assert " ".join(span["text"] for span in new["spans"]) == rail["summary"]
             assert "url" not in old and "url" not in new
             print("PASS mock adapter received only frozen source spans", flush=True)
             return json.dumps({"before": [old["spans"][0]["id"]],

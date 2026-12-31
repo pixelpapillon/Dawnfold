@@ -4,7 +4,7 @@ Dawnfold is a local-first, single-user personal newspaper. The public name is
 Dawnfold; the Python package/import root remains `patchcue`, and SQLite paths,
 database IDs and the Windows `PatchCue.News` installer/updater identity are
 kept for compatibility. This document describes the trust boundaries of the
-current source snapshot (version 0.6.0) and the security limits users should
+current source snapshot (version 0.6.1) and the security limits users should
 expect.
 
 ## Sharing an edition

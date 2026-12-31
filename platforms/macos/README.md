@@ -4,7 +4,7 @@ The Mac sidebar is an AppKit panel with a WKWebView reader. Click the tab at the
 
 ## Install the preview
 
-On macOS 14 or later, drag Dawnfold into Applications and open it. The preview includes a bundled Python 3.13 runtime. It uses ad-hoc signing and has no Apple notarization ticket. If your Mac declines to open it, build locally. [Download the Apple Silicon disk image](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg)
+On macOS 14 or later, drag Dawnfold into Applications and open it. The preview includes a bundled Python 3.13 runtime. It uses ad-hoc signing and has no Apple notarization ticket. If your Mac declines to open it, build locally. [Download the Apple Silicon disk image](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.1-mac.1/Dawnfold-macOS-AppleSilicon.dmg)
 
 ## Install from the checkout
 

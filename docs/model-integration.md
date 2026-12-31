@@ -34,9 +34,9 @@ provider. **Save model** applies the configuration.
    headlines and publisher excerpts under request-local IDs. Provider
    retention and account charges follow the provider’s terms.
 3. Read the passages selected from the two reports, then use the original
-   links below them to check the wider context. Dawnfold copies the wording
-   from the publisher excerpts and checks that at least one selected
-   passage differs across the two summaries.
+   link with each excerpt to check the wider context. Dawnfold copies the wording
+   from the publisher excerpts. A replacement needs changed wording from both
+   reports. An addition or removal needs the corresponding passage from its report.
 4. Choose **Cancel review** or close the comparison to discard its preview or cancel its result. A canceled,
    expired or failed request leaves the local excerpts available.
 

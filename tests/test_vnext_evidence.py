@@ -222,7 +222,7 @@ class EvidenceCompare(unittest.TestCase):
 
 
 class LegacyEditorialBoundary(unittest.TestCase):
-    def test_sources_strip_private_fields_and_briefs_need_literal_scope(self):
+    def test_sources_strip_private_fields_and_legacy_prose_is_ignored(self):
         story = version(
             "story-1", "2026-12-30", "Orchid radio restores service",
             "All 12 Orchid radio stations resumed broadcasts.",
@@ -235,29 +235,17 @@ class LegacyEditorialBoundary(unittest.TestCase):
         self.assertNotIn("note", sources["a1"])
         self.assertNotIn("private-", json.dumps([messages, sources]))
 
-        good = {
+        legacy = {
             "id": "a1", "score": 7,
-            "brief": "12 stations resumed broadcasts.",
             "quote": "12 Orchid radio stations resumed broadcasts",
         }
-        self.assertEqual(len(editorial.validate(json.dumps({"stories": [good]}), sources)), 1)
-        unrelated = dict(good, brief="Completely invented claims happened.")
-        self.assertEqual(editorial.validate(json.dumps({"stories": [unrelated]}), sources), [])
-        invented_place = dict(good, brief="12 stations resumed broadcasts in Orionville.")
-        self.assertEqual(editorial.validate(json.dumps({"stories": [invented_place]}), sources), [])
-
-        # Existing legacy fixture shape with one shared content word still loads.
-        legacy_story = version(
-            "story-2", "2026-12-30", "Reading item",
-            "The reading item has public facts.",
-        )
-        _, legacy_sources = editorial.prepare([legacy_story], {}, "2026-12-30", "en")
-        legacy = {
-            "id": "a1", "score": 6,
-            "brief": "Reading brief generated privately.",
-            "quote": "The reading item has public facts.",
-        }
-        self.assertEqual(len(editorial.validate(json.dumps({"stories": [legacy]}), legacy_sources)), 1)
+        expected = [{"id": story["id"], "score": 7, "brief": story["summary"],
+                     "quote": story["summary"]}]
+        self.assertEqual(editorial.validate(json.dumps({"stories": [legacy]}), sources), expected)
+        legacy["brief"] = "The radio stations did not resume broadcasts."
+        self.assertEqual(editorial.validate(json.dumps({"stories": [legacy]}), sources), expected)
+        legacy["quote"] = legacy["brief"]
+        self.assertEqual(editorial.validate(json.dumps({"stories": [legacy]}), sources), [])
 
 
 class ModelGatewayRequests(unittest.TestCase):

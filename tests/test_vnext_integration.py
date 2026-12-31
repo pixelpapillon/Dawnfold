@@ -182,8 +182,32 @@ class VNextHttpTests(unittest.TestCase):
         with patch("patchcue.model_gateway.send", return_value=reply):
             status, result = self.request("/api/evidence-run", {"previewId": preview["previewId"]})
         self.assertEqual(status, 400)
-        self.assertIn("did not return supported evidence", result["error"])
+        self.assertIn("changed wording", result["error"])
         self.assertEqual(self.ok("/api/story-evidence", self.article_request)["status"], "updated")
+
+    def test_replacement_requires_changed_earlier_and_current_citations(self):
+        unchanged = " The bridge is on a river."
+        self.before = {**self.before, "summary": BEFORE + unchanged}
+        self.after = {**self.after, "summary": AFTER + unchanged}
+        self.start_comparison(PROFILE)
+        preview = self.preview()
+        self.assertEqual(preview["reports"]["before"]["url"], self.before["url"])
+        self.assertEqual(preview["reports"]["after"]["url"], self.after["url"])
+        reply = json.dumps({"before": ["b3"], "after": ["a1"], "hint": "updated"})
+        with patch("patchcue.model_gateway.send", return_value=reply):
+            status, result = self.request("/api/evidence-run", {"previewId": preview["previewId"]})
+        self.assertEqual(status, 400)
+        self.assertIn("changed wording", result["error"])
+
+    def test_a_genuine_addition_can_use_a_single_current_citation(self):
+        self.after = {**self.after, "summary": BEFORE + " Ferries now stop at the bridge."}
+        self.start_comparison(PROFILE)
+        preview = self.preview()
+        reply = json.dumps({"before": [], "after": ["a3"], "hint": "new_detail"})
+        with patch("patchcue.model_gateway.send", return_value=reply):
+            result = self.ok("/api/evidence-run", {"previewId": preview["previewId"]})
+        self.assertEqual(result["before"], [])
+        self.assertEqual(result["after"], [{"id": "a3", "text": "Ferries now stop at the bridge."}])
 
     def test_truncated_source_uses_local_excerpt_without_model_preview(self):
         truncated = {**self.after, "summaryTruncated": True}

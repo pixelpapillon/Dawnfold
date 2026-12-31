@@ -45,6 +45,8 @@ async function check(engine, origin) {
     assert.equal(await page.locator("#evidence-footer").isHidden(), true);
     assert.equal(calls.filter((name) => name === "/api/evidence-run").length, 0);
     assert.ok(await page.locator(".report-pair blockquote").first().isVisible());
+    assert.equal(await evidence.locator("mark").count(), 4);
+    assert.equal(await evidence.getByText("Six trains run daily.", {exact: true}).count(), 1);
     await page.keyboard.press("Escape");
 
     // Reset to Off after each engine so both verify the local-first path.
@@ -78,6 +80,12 @@ async function check(engine, origin) {
       await page.locator("#run-evidence").click();
       await page.getByText("Evidence selected by the model", {exact: true}).waitFor();
       assert.match(await page.locator("#evidence-preview-list").textContent(), /links six towns again/);
+      const sourceLinks = page.locator("#evidence-preview-list a");
+      assert.equal(await sourceLinks.count(), 2);
+      assert.equal(await sourceLinks.first().getAttribute("aria-label"), "Open original · Coastal railway remained closed");
+      assert.equal(await sourceLinks.first().getAttribute("href"), "https://example.invalid/dawnfold/rail-earlier");
+      assert.equal(await sourceLinks.last().getAttribute("aria-label"), "Open original · A railway returns to the coast");
+      assert.equal(await sourceLinks.last().getAttribute("href"), "https://example.invalid/dawnfold/2");
       assert.equal(await evidence.isVisible(), true);
       assert.equal(calls.filter((name) => name === "/api/evidence-run").length, 1);
     } finally {

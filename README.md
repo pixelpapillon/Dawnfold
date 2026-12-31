@@ -16,10 +16,10 @@ Click the little paper tab to unfold today's edition. Read six stories over coff
 
 ## Install on Mac
 
-On Apple Silicon with macOS 14 or later, open the disk image and drag **Dawnfold** into **Applications**. The app includes Python. The preview uses an ad-hoc signature. If macOS blocks the app, build it locally with the commands below. [Download Dawnfold 0.6.0 for Apple Silicon](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.0-mac.1/Dawnfold-macOS-AppleSilicon.dmg) · [Release notes and checksum](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.6.0-mac.1)
+On Apple Silicon with macOS 14 or later, open the disk image and drag **Dawnfold** into **Applications**. The app includes Python. The preview uses an ad-hoc signature. If macOS blocks the app, build it locally with the commands below. [Download Dawnfold 0.6.1 for Apple Silicon](https://github.com/pixelpapillon/Dawnfold/releases/download/v0.6.1-mac.1/Dawnfold-macOS-AppleSilicon.dmg) · [Release notes and checksum](https://github.com/pixelpapillon/Dawnfold/releases/tag/v0.6.1-mac.1)
 
 ```sh
-git clone --depth 1 --branch v0.6.0-mac.1 https://github.com/pixelpapillon/Dawnfold.git
+git clone --depth 1 --branch v0.6.1-mac.1 https://github.com/pixelpapillon/Dawnfold.git
 cd Dawnfold
 bash platforms/macos/install.sh
 ```

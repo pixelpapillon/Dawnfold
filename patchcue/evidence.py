@@ -287,9 +287,10 @@ def prepare(comparison):
         "copies the chosen source blocks verbatim. Select the smallest set that directly "
         "supports the central difference. Keep essential qualifications such as a denial, "
         "attribution, exception, or measurement unit. Omit unchanged background and "
-        "incidental edits unrelated to that difference. Choose a single hint from this "
-        f"controlled list: {allowed}. Use before or after as an empty list when a "
-        "side truly has no relevant block. Return only one JSON object with keys "
+        "incidental edits unrelated to that difference. For a replacement, include the changed "
+        "wording from both reports. For a pure addition or removal, cite the report that "
+        "contains the added or removed passage. Choose a single hint from this "
+        f"controlled list: {allowed}. Return only one JSON object with keys "
         'before, after and hint, for example {"before":["b1"],"after":["a1"],'
         '"hint":"updated"}. Do not repeat an ID or add other keys.'
     )
@@ -306,13 +307,19 @@ def prepare(comparison):
 
 
 def includes_change(selection, comparison):
-    """Require a citation of at least one changed block, alongside any useful context."""
-    for side in ("before", "after"):
-        other = "after" if side == "before" else "before"
-        common = {_norm(text) for text in _blocks(comparison[other]["summary"])}
-        if any(_norm(row["text"]) not in common for row in selection[side]):
-            return True
-    return False
+    """Require support on both changed sides, or a source-backed addition or removal."""
+    sides = ("before", "after")
+    selected = {side: {_norm(row["text"]) for row in selection[side]} for side in sides}
+    blocks = {side: {_norm(text) for text in _blocks(comparison[side]["summary"])} for side in sides}
+    cited_old = selected["before"] - blocks["after"]
+    cited_new = selected["after"] - blocks["before"]
+    if cited_old and cited_new:
+        return True
+    return any(
+        (not change["before"] and _norm(change["after"]) in cited_new)
+        or (not change["after"] and _norm(change["before"]) in cited_old)
+        for change in comparison["changes"]
+    )
 
 
 class _DuplicateKey(ValueError):

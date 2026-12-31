@@ -130,10 +130,10 @@ class EditorialApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["reviews"], [
             {"id": self.issue[4]["id"], "score": 2,
-              "brief": "Reading brief generated privately.",
+             "brief": "The reading item has public facts.",
              "quote": "The reading item has public facts."},
             {"id": self.issue[5]["id"], "score": 9,
-              "brief": "Edition brief generated privately.",
+             "brief": "The edition item has public facts.",
              "quote": "The edition item has public facts."},
         ])
         self.assertIsInstance(body["reviewId"], str)
@@ -162,7 +162,7 @@ class EditorialApi(unittest.TestCase):
                 (self.issue[5]["id"],),
             ).fetchone()
         self.assertEqual(stored[0], self.issue[5]["summary"])
-        self.assertNotIn(body["reviews"][1]["brief"].encode(), self.path.read_bytes())
+        self.assertNotIn(b"Edition brief generated privately.", self.path.read_bytes())
 
     def test_order_requires_review_id_rejects_tampering_and_is_single_use(self):
         with patch.dict("os.environ", {"DAWNFOLD_OPENAI_API_KEY": MODEL_KEY}), \
