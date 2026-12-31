@@ -22,11 +22,6 @@ internal sealed class LocalNewsService(DesktopOptions options) : IDisposable
     {
         if (await IsReadyAsync(cancellationToken))
         {
-            if (options.NewsDatabase is not null && child is null)
-            {
-                throw new InvalidOperationException(
-                    $"This port already has a {VisibleIdentity.Name} service. Choose another port to use a different database.");
-            }
             return;
         }
 
@@ -66,7 +61,8 @@ internal sealed class LocalNewsService(DesktopOptions options) : IDisposable
             {
                 throw new InvalidOperationException($"Another service is using the {VisibleIdentity.Name} port.");
             }
-            if (File.Exists(BundledPython) && service.GetValueOrDefault("instance") != instance)
+            if ((File.Exists(BundledPython) || options.NewsDatabase is not null) &&
+                service.GetValueOrDefault("instance") != instance)
             {
                 throw new InvalidOperationException($"Another {VisibleIdentity.Name} service is running. Close it, then reconnect.");
             }

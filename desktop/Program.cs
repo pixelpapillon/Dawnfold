@@ -47,7 +47,7 @@ internal static class Program
                 }
 
                 using var service = new LocalNewsService(options);
-                using var window = new DesktopWindow(service, options.StartOpen);
+                using var window = new DesktopWindow(service, options);
                 Application.Run(window);
             }
             finally
@@ -64,6 +64,10 @@ internal static class Program
 
 internal sealed record DesktopOptions(int Port, string? NewsDatabase, bool StartOpen)
 {
+    public string ProfileDirectory => NewsDatabase is { } database
+        ? database + ".dawnfold-desktop"
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PatchCue");
+
     public static DesktopOptions Parse(string[] args)
     {
         var port = 8765;

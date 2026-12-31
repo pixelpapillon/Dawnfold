@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -12,6 +13,9 @@ internal sealed class DesktopWindow : Form
     private static readonly Color Paper = Color.FromArgb(243, 240, 233);
     private readonly LocalNewsService service;
     private readonly bool startOpen;
+    private readonly string profileDirectory;
+    private readonly string firstLaunchMarker;
+    private bool choosingFolder;
     private readonly CancellationTokenSource lifetime = new();
     private readonly ReceiptTab tab = new();
     private readonly ToolTip tip = new();
@@ -60,10 +64,12 @@ internal sealed class DesktopWindow : Form
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SystemParametersInfo(uint action, uint parameter, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
 
-    public DesktopWindow(LocalNewsService service, bool startOpen)
+    public DesktopWindow(LocalNewsService service, DesktopOptions options)
     {
         this.service = service;
-        this.startOpen = startOpen;
+        profileDirectory = options.ProfileDirectory;
+        firstLaunchMarker = Path.Combine(profileDirectory, "windows-launched");
+        startOpen = options.StartOpen || !File.Exists(firstLaunchMarker);
         Text = VisibleIdentity.WindowTitle;
         AccessibleName = VisibleIdentity.Name;
         AutoScaleMode = AutoScaleMode.None;
@@ -81,7 +87,8 @@ internal sealed class DesktopWindow : Form
         tip.SetToolTip(tab, "Click to read. Drag to move. Right-click for options.");
         menu.Items.Add("Open in browser", null, async (_, _) => await OpenInBrowserAsync());
         menu.Items.Add("Reconnect", null, async (_, _) => await ReconnectAsync());
-        menu.Items.Add(updateItem);
+        if (options.NewsDatabase is null)
+            menu.Items.Add(updateItem);
         updateItem.Click += async (_, _) => await CheckForUpdatesAsync(true);
         updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(false);
         menu.Items.Add(new ToolStripSeparator());
@@ -146,8 +153,11 @@ internal sealed class DesktopWindow : Form
     protected override async void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        updateTimer.Start();
-        _ = CheckForUpdatesAsync(false);
+        if (menu.Items.Contains(updateItem))
+        {
+            updateTimer.Start();
+            _ = CheckForUpdatesAsync(false);
+        }
         if (startOpen)
         {
             await SetExpandedAsync(true);
@@ -328,14 +338,17 @@ internal sealed class DesktopWindow : Form
         {
             return existing;
         }
-        var directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PatchCue", "WebView2");
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: directory);
+        var environment = await CoreWebView2Environment.CreateAsync(
+            userDataFolder: Path.Combine(profileDirectory, "WebView2"));
         cancellationToken.ThrowIfCancellationRequested();
         await web.EnsureCoreWebView2Async(environment);
         cancellationToken.ThrowIfCancellationRequested();
         var browser = web.CoreWebView2 ?? throw new InvalidOperationException("Couldn't initialize WebView2.");
         browser.Settings.IsStatusBarEnabled = false;
+        var receiptUrl = JsonSerializer.Serialize(ReaderAddress.AbsoluteUri);
+        await browser.AddScriptToExecuteOnDocumentCreatedAsync(
+            $"if (window === top && location.href === {receiptUrl}) window.dawnfoldWindows = true;");
+        cancellationToken.ThrowIfCancellationRequested();
         browser.NavigationStarting += (_, e) =>
         {
             if (Uri.TryCreate(e.Uri, UriKind.Absolute, out var address) && address == ReaderAddress)
@@ -352,10 +365,18 @@ internal sealed class DesktopWindow : Form
         };
         browser.WebMessageReceived += async (_, e) =>
         {
-            if (string.Equals(e.Source, ReaderAddress.AbsoluteUri, StringComparison.Ordinal)
-                && e.WebMessageAsJson == "\"collapse\"")
+            if (!string.Equals(e.Source, ReaderAddress.AbsoluteUri, StringComparison.Ordinal)
+                || !string.Equals(browser.Source, ReaderAddress.AbsoluteUri, StringComparison.Ordinal))
+                return;
+
+            switch (e.WebMessageAsJson)
             {
-                await SetExpandedAsync(false);
+                case "\"collapse\"":
+                    if (!choosingFolder) await SetExpandedAsync(false);
+                    break;
+                case "\"choose-project\"":
+                    ChooseProjectFolder(browser);
+                    break;
             }
         };
         browser.NavigationCompleted += (_, e) =>
@@ -365,6 +386,8 @@ internal sealed class DesktopWindow : Form
             web.Visible = ready;
             status.Visible = !ready;
             closeStatus.Visible = !ready;
+            if (ready)
+                RecordFirstLaunch();
             if (ready && expanded && !animating)
             {
                 FocusReceipt();
@@ -375,6 +398,41 @@ internal sealed class DesktopWindow : Form
             }
         };
         return browser;
+    }
+
+    private void ChooseProjectFolder(CoreWebView2 browser)
+    {
+        if (!expanded || !ready || choosingFolder || !ContainsFocus) return;
+        try
+        {
+            choosingFolder = true;
+            using var dialog = new FolderBrowserDialog
+            {
+                Description = "Choose one project folder. You can connect it in Dawnfold after selecting it.",
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = false,
+                InitialDirectory = Path.GetDirectoryName(profileDirectory) ?? profileDirectory,
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK && !IsDisposed && expanded &&
+                string.Equals(browser.Source, ReaderAddress.AbsoluteUri, StringComparison.Ordinal))
+                browser.PostWebMessageAsJson(JsonSerializer.Serialize(
+                    new { type = "project-folder", path = dialog.SelectedPath }));
+        }
+        finally
+        {
+            choosingFolder = false;
+        }
+    }
+
+    private void RecordFirstLaunch()
+    {
+        if (File.Exists(firstLaunchMarker)) return;
+        try
+        {
+            using var marker = File.Open(firstLaunchMarker, FileMode.CreateNew, FileAccess.Write);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private async Task ReconnectAsync()
