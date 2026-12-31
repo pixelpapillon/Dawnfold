@@ -66,6 +66,19 @@ class GroupingDeterminismAndChangeTests(unittest.TestCase):
         self.assertEqual(group_stories(list(reversed(stories))), expected)
         self.assertEqual(group_stories(shuffled + [dict(stories[0])]), expected)
 
+    def test_contained_title_is_found_whichever_report_is_newer(self):
+        short = "River crossing returns"
+        long = "Update after months of inspections and community hearings: river crossing returns"
+        for primary, secondary in ((short, long), (long, short)):
+            with self.subTest(primary=primary):
+                grouped = group_stories([
+                    story(1, title=primary, source="bbc", at=NOW - 30),
+                    story(2, title=secondary, source="dw", at=NOW - 60),
+                ])
+                self.assertEqual(len(grouped), 1)
+                self.assertEqual(grouped[0]["title"], primary)
+                self.assertEqual(grouped[0]["coverage"][0]["title"], secondary)
+
     def test_meaningful_changes_entities_and_versions_stay_separate(self):
         cases = [
             ("Harbor bridge closes after coastal storm",
@@ -689,7 +702,8 @@ class GroupingPerformanceTests(unittest.TestCase):
                 random.Random(count).shuffle(shuffled)
                 self.assertEqual(group_stories(shuffled), baseline)
                 times = []
-                for _ in range(7):
+                # Twenty observations let P95 exclude a single scheduler spike.
+                for _ in range(20):
                     started = time.perf_counter()
                     group_stories(rows)
                     times.append(time.perf_counter() - started)

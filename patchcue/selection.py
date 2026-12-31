@@ -252,35 +252,36 @@ def _profiles_conflict(left, right):
 
 
 def _profiles_related(left, right, *, include_url=False):
-    if not _profiles_conflict(left, right):
-        left_title, right_title = left.ct, right.ct
-        if len(left_title) <= len(right_title):
-            shorter, longer = left_title, right_title
+    if include_url and left.url and left.url == right.url:
+        return True
+    shorter, longer = left.ct, right.ct
+    if len(shorter) > len(longer):
+        shorter, longer = longer, shorter
+    if len(shorter) >= 12 and shorter in longer:
+        return not _profiles_conflict(left, right)
+    if left.pair_count >= 7 and right.pair_count >= 7:
+        if left.pair_mask is not None and right.pair_mask is not None:
+            overlap = (left.pair_mask & right.pair_mask).bit_count()
         else:
-            shorter, longer = right_title, left_title
-        if len(shorter) >= 12 and shorter in longer:
-            return True
-        if left.pair_count >= 7 and right.pair_count >= 7:
-            if left.pair_mask is not None and right.pair_mask is not None:
-                overlap = (left.pair_mask & right.pair_mask).bit_count()
-            else:
-                overlap = len(left.pairs & right.pairs)
-            union = left.pair_count + right.pair_count - overlap
-            if overlap >= 0.58 * union:
-                return True
-        if left.summary_key is not None and left.summary_key == right.summary_key:
-            if not (left.summary_topics and right.summary_topics
-                    and left.summary_topics.isdisjoint(right.summary_topics)):
-                return True
-    return bool(include_url and left.url and left.url == right.url)
+            overlap = len(left.pairs & right.pairs)
+        union = left.pair_count + right.pair_count - overlap
+        if overlap >= 0.58 * union:
+            return not _profiles_conflict(left, right)
+    return (
+        left.summary_key is not None and left.summary_key == right.summary_key
+        and not (left.summary_topics and right.summary_topics
+                 and left.summary_topics.isdisjoint(right.summary_topics))
+        and not _profiles_conflict(left, right)
+    )
 
 
 class _TokenIndex:
-    __slots__ = ("pair_masks", "grams", "summaries")
+    __slots__ = ("pair_masks", "grams", "prefixes", "summaries")
 
     def __init__(self):
         self.pair_masks = {}
         self.grams = {}
+        self.prefixes = {}
         self.summaries = {}
 
     def add(self, profile, entry):
@@ -290,6 +291,8 @@ class _TokenIndex:
                 self.pair_masks[pair] = self.pair_masks.get(pair, 0) | bit
         for gram in profile.grams:
             self.grams.setdefault(gram, []).append(entry)
+        if profile.grams:
+            self.prefixes.setdefault(profile.ct[:12], []).append(entry)
         if profile.summary_key is not None:
             self.summaries.setdefault(profile.summary_key, []).append(entry)
 
@@ -328,8 +331,13 @@ class _TokenIndex:
             return
         if profile.summary_key is not None:
             found.update(self.summaries.get(profile.summary_key, ()))
+        # A contained title starts with a 12-character prefix inside the longer
+        # title. Use the prefix in both directions, then test full containment.
+        if profile.grams:
+            found.update(self.grams.get(profile.ct[:12], ()))
         for gram in profile.grams:
-            found.update(self.grams.get(gram, ()))
+            if gram in self.prefixes:
+                found.update(self.prefixes[gram])
         if profile.pair_count < 7:
             return
         mask = self._jaccard_mask(profile, all_mask)
